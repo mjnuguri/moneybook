@@ -1,4 +1,4 @@
--- 나의 돈 장부: Supabase SQL Editor에 통째로 붙여넣고 Run 하세요.
+-- Money📖: Supabase SQL Editor에 통째로 붙여넣고 Run 하세요.
 
 create table if not exists public.transactions (
   id          text primary key,

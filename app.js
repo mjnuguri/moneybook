@@ -209,7 +209,7 @@ const NAV = [["home","홈"],["book","내역"],["plan","예산"],["goal","목표"
 const svgI = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
 function renderNav(){
   const items = NAV.map(([k,l]) => `<button class="navbtn" data-nav="${k}" aria-current="${S.view===k}">${svgI(k)}<span>${l}</span></button>`).join("");
-  $("#rail").innerHTML = `<div class="brand"><i></i>나의 돈 장부</div>${items}<button class="btn primary add" data-act="add">+ 기록하기</button><button class="navbtn" data-nav="settings" aria-current="${S.view==="settings"}">${svgI("gear")}<span>설정</span></button><div class="sync syncline"></div>`;
+  $("#rail").innerHTML = `<div class="brand"><i></i>Money📖</div>${items}<button class="btn primary add" data-act="add">+ 기록하기</button><button class="navbtn" data-nav="settings" aria-current="${S.view==="settings"}">${svgI("gear")}<span>설정</span></button><div class="sync syncline"></div>`;
   $("#tabbar").innerHTML = items;
 }
 
@@ -221,7 +221,7 @@ function topbar(title, withMonth = true){
 function sampleFlag(){ return S.settings.sample ? `<div class="sample-flag"><span>지금 보이는 숫자는 예시 데이터예요.</span><button class="btn sm" data-act="clearSample">예시 지우고 내 장부 시작</button></div>` : ""; }
 
 function viewOnboard(){
-  return `<div class="top"><h1>나의 돈 장부</h1></div>
+  return `<div class="top"><h1>Money📖</h1></div>
   <div class="sheet grid" style="max-width:560px">
     <div><div class="label">시작하기</div><h2 style="margin-top:4px">한 달 실수령액을 알려주세요</h2>
     <p class="note" style="margin:0">월급을 입력하면 고정비·생활비·저축으로 나눌 금액을 바로 계산해 드려요. 나중에 언제든 바꿀 수 있어요.</p></div>
@@ -684,7 +684,7 @@ function viewAuth(){
   const up = S.authView === "signup";
   return `<div class="auth"><div class="sheet">
     <img class="logo" src="icons/icon-192.png" alt="">
-    <div><h1>${up ? "계정 만들기" : "나의 돈 장부"}</h1><p class="note" style="margin:4px 0 0">${up ? "같은 계정으로 로그인하면 아이폰과 Mac에서 같은 장부를 써요." : "로그인하면 아이폰과 Mac의 기록이 자동으로 맞춰져요."}</p></div>
+    <div><h1>${up ? "계정 만들기" : "Money📖"}</h1><p class="note" style="margin:4px 0 0">${up ? "같은 계정으로 로그인하면 아이폰과 Mac에서 같은 장부를 써요." : "로그인하면 아이폰과 Mac의 기록이 자동으로 맞춰져요."}</p></div>
     <form id="authForm" class="grid" onsubmit="return false">
       <div class="field"><label class="label" for="au-email">이메일</label><input id="au-email" type="email" autocomplete="email" inputmode="email" autocapitalize="off"></div>
       <div class="field"><label class="label" for="au-pw">비밀번호 (6자 이상)</label><input id="au-pw" type="password" autocomplete="${up?"new-password":"current-password"}"></div>

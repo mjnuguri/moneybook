@@ -1,6 +1,6 @@
 {
-  "name": "나의 돈 장부",
-  "short_name": "돈 장부",
+  "name": "Money📖",
+  "short_name": "Money📖",
   "description": "월급 배분, 지출 기록, 카드별 지출, 저축 목표를 아이폰과 Mac에서 함께 관리하는 가계부",
   "lang": "ko",
   "start_url": "./",
