@@ -211,7 +211,7 @@ const NAV = [["home","홈"],["book","내역"],["plan","예산"],["ai","AI 비서
 const svgI = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
 function renderNav(){
   const items = NAV.map(([k,l]) => `<button class="navbtn" data-nav="${k}" aria-current="${S.view===k || (k==="tools" && S.view==="goal")}">${svgI(k)}<span>${l}</span></button>`).join("");
-  $("#rail").innerHTML = `<div class="brand"><i></i>Money📖</div>${items}<button class="btn primary add" data-act="add">+ 기록하기</button><button class="navbtn" data-nav="settings" aria-current="${S.view==="settings"}">${svgI("gear")}<span>설정</span></button><div class="sync syncline"></div>`;
+  $("#rail").innerHTML = `<div class="brand"><i></i>Money📖</div>${items}<button class="navbtn" data-nav="settings" aria-current="${S.view==="settings"}">${svgI("gear")}<span>설정</span></button><div class="sync syncline"></div><button class="btn primary add" data-act="add">+ 기록하기</button>`;
   $("#tabbar").innerHTML = items;
 }
 

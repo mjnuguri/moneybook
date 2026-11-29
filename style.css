@@ -60,7 +60,7 @@ button{cursor:pointer}
 .navbtn:hover{background:var(--sunk);color:var(--ink)}
 .navbtn[aria-current="true"]{background:var(--accent-soft);color:var(--accent)}
 .navbtn:disabled{opacity:.4;cursor:default}
-.rail .add{margin:14px 0 6px;padding:13px;border-radius:14px}
+.rail .add{margin:10px 0 0;padding:13px;border-radius:14px}
 .sync{margin-top:auto;font-size:12px;color:var(--muted);padding:0 8px}
 
 main{padding-top:calc(20px + env(safe-area-inset-top,0px));padding-bottom:120px;padding-left:max(18px,env(safe-area-inset-left,0px));padding-right:max(18px,env(safe-area-inset-right,0px));max-width:1000px;width:100%;margin:0 auto;min-width:0}
