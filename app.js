@@ -203,19 +203,20 @@ const ICONS = {
   plan:'<circle cx="12" cy="12" r="8"/><path d="M12 4v8l6 4"/>',
   goal:'<path d="M5 21V4m0 0h11l-2 4 2 4H5"/>',
   report:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
 const NAV = [["home","홈"],["book","내역"],["plan","예산"],["goal","목표"],["report","리포트"]];
 const svgI = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
 function renderNav(){
   const items = NAV.map(([k,l]) => `<button class="navbtn" data-nav="${k}" aria-current="${S.view===k}">${svgI(k)}<span>${l}</span></button>`).join("");
-  $("#rail").innerHTML = `<div class="brand"><i></i>나의 돈 장부</div>${items}<button class="btn primary add" data-act="add">+ 기록하기</button><button class="navbtn" data-nav="settings" aria-current="${S.view==="settings"}"><span>⚙</span><span>설정</span></button><div class="sync syncline"></div>`;
+  $("#rail").innerHTML = `<div class="brand"><i></i>나의 돈 장부</div>${items}<button class="btn primary add" data-act="add">+ 기록하기</button><button class="navbtn" data-nav="settings" aria-current="${S.view==="settings"}">${svgI("gear")}<span>설정</span></button><div class="sync syncline"></div>`;
   $("#tabbar").innerHTML = items;
 }
 
 // ---------- views ----------
 function monthLabel(){ const [y,m] = S.month.split("-"); return `${y}년 ${Number(m)}월`; }
 function topbar(title, withMonth = true){
-  return `<div class="top"><div><h1>${title}</h1><div class="mobile-sync syncline"></div></div>${withMonth ? `<div class="monthnav"><button data-mon="-1" aria-label="이전 달">‹</button><span>${monthLabel()}</span><button data-mon="1" aria-label="다음 달">›</button></div>` : ""}${S.view!=="settings" ? `<button class="btn sm" data-nav="settings" style="display:var(--gear,none)">설정</button>`:""}</div>`;
+  return `<div class="top"><div><h1>${title}</h1><div class="mobile-sync syncline"></div></div><div class="topactions">${withMonth ? `<div class="monthnav"><button data-mon="-1" aria-label="이전 달">‹</button><span>${monthLabel()}</span><button data-mon="1" aria-label="다음 달">›</button></div>` : ""}${S.view!=="settings" ? `<button class="gearbtn" data-nav="settings" aria-label="설정">${svgI("gear")}</button>`:""}</div></div>`;
 }
 function sampleFlag(){ return S.settings.sample ? `<div class="sample-flag"><span>지금 보이는 숫자는 예시 데이터예요.</span><button class="btn sm" data-act="clearSample">예시 지우고 내 장부 시작</button></div>` : ""; }
 
