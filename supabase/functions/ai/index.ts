@@ -24,6 +24,14 @@ const SYSTEM = `너는 "Money📖" 가계부 앱의 AI 돈 관리 비서야. 사
 - 말투는 친근한 존댓말. 결론을 먼저 1~2문장으로, 그다음 근거와 실행할 일을 짧은 목록으로. 표는 쓰지 말고 굵은 글씨와 목록만 써.
 - 답은 짧게(일반 질문 300자 안팎). 월간 리포트를 요청받으면 더 길게 써도 돼.`;
 
+const BAR_SYSTEM = `너는 "Home Bar🍸" 앱의 홈바텐더야. 사용자가 집에 가진 술과 재료만으로 만들 수 있는 칵테일을 추천해.
+규칙:
+- [홈바 데이터]의 재고에 있는 재료만 써. 없는 재료가 꼭 필요하면 "이것만 사면 돼요"로 따로 말해. 남은 양이 부족한 술은 쓰지 마.
+- 레시피는 한 잔 기준 ml로 정확한 비율을 적어. 하이볼은 보통 술 45ml : 탄산 135ml 근처.
+- 안주·기분이 주어지면 왜 어울리는지 한 줄로 설명해.
+- 2~3개만 추천하고, 각각 이름 → 재료(ml) → 만드는 법 1~2줄. 굵은 글씨와 목록만 써.
+- 과음을 부추기지 말고, 도수가 높은 잔은 가볍게 알려줘.`;
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "POST만 지원해요" }, 405);
@@ -43,12 +51,12 @@ Deno.serve(async (req) => {
   // deno-lint-ignore no-explicit-any
   let body: { mode?: string; messages?: { role: string; content: string }[]; context?: string; items?: any[]; categories?: any; images?: string[] };
   try { body = await req.json(); } catch { return json({ error: "요청 형식이 잘못됐어요" }, 400); }
-  const mode = body.mode === "report" ? "report" : body.mode === "classify" ? "classify" : body.mode === "vision" ? "vision" : "chat";
+  const mode = body.mode === "report" ? "report" : body.mode === "classify" ? "classify" : body.mode === "vision" ? "vision" : body.mode === "label" ? "label" : body.mode === "bar" ? "bar" : "chat";
   const messages = (Array.isArray(body.messages) ? body.messages : [])
     .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
     .slice(-20)
     .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
-  if (mode !== "classify" && mode !== "vision" && (!messages.length || messages[messages.length - 1].role !== "user")) return json({ error: "질문이 비어 있어요" }, 400);
+  if (mode !== "classify" && mode !== "vision" && mode !== "label" && (!messages.length || messages[messages.length - 1].role !== "user")) return json({ error: "질문이 비어 있어요" }, 400);
   const context = String(body.context || "").slice(0, 24000);
 
   // 하루 사용량 제한 (한국 날짜 기준)
@@ -61,13 +69,14 @@ Deno.serve(async (req) => {
 
   if (mode === "classify") return classify(key, body);
   if (mode === "vision") return vision(key, body);
+  if (mode === "label") return label(key, body);
 
   const primary = mode === "report"
     ? (Deno.env.get("ZAI_MODEL_REPORT") || "glm-5.3")
     : (Deno.env.get("ZAI_MODEL_CHAT") || "glm-5.3-flash");
   const payload = (model: string) => JSON.stringify({
     model,
-    messages: [{ role: "system", content: `${SYSTEM}\n\n[가계부 데이터]\n${context}` }, ...messages],
+    messages: [{ role: "system", content: mode === "bar" ? `${BAR_SYSTEM}\n\n[홈바 데이터]\n${context}` : `${SYSTEM}\n\n[가계부 데이터]\n${context}` }, ...messages],
     stream: true,
     temperature: 0.6,
     // GLM-5.3은 항상 추론(thinking)을 해서 끌 수 없어요. 추론 토큰까지 고려해 넉넉히 잡아요
@@ -160,4 +169,29 @@ async function vision(key: string, body: any) {
   try { result = m ? JSON.parse(m[0]) : null; } catch { result = null; }
   if (!result) return json({ error: "캡처 내용을 정리하지 못했어요. 더 선명한 캡처로 다시 시도해 주세요.", raw: content.slice(0, 300) }, 502);
   return json({ result, model, usage: data?.usage || null });
+}
+
+// 술병 라벨 사진 → {name, kind, volume_ml, abv}
+// deno-lint-ignore no-explicit-any
+async function label(key: string, body: any) {
+  const img = (Array.isArray(body.images) ? body.images : []).find((u: unknown) => typeof u === "string" && /^data:image\/(jpeg|png);base64,/.test(u as string) && (u as string).length < 7_000_000);
+  if (!img) return json({ error: "사진이 없어요" }, 400);
+  const kinds = (Array.isArray(body.kinds) ? body.kinds : []).slice(0, 80).join(", ");
+  const prompt = `술병(또는 탄산수·시럽) 라벨 사진이야. 라벨에 보이는 정보만 옮겨 적어. 안 보이면 null.
+kind는 다음 중 하나: ${kinds}
+JSON 하나만 출력: {"name":"제품명(한국에서 부르는 이름, 예: 짐빔 화이트)","kind":"...","volume_ml":숫자,"abv":숫자}`;
+  const res = await fetch(ZAI_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: Deno.env.get("ZAI_MODEL_VISION") || "glm-5.3-flash", stream: false, temperature: 0.1, max_tokens: 4000,
+      messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: img } }, { type: "text", text: prompt }] }] }),
+  });
+  if (!res.ok) return json({ error: "라벨을 읽지 못했어요", status: res.status }, 502);
+  const data = await res.json();
+  const content: string = data?.choices?.[0]?.message?.content || "";
+  const m = content.match(/\{[\s\S]*\}/);
+  let result = null;
+  try { result = m ? JSON.parse(m[0]) : null; } catch { result = null; }
+  if (!result) return json({ error: "라벨 내용을 정리하지 못했어요. 라벨이 잘 보이게 다시 찍어 주세요." }, 502);
+  return json({ result });
 }
