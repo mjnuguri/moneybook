@@ -210,7 +210,7 @@ const ICONS = {
 const NAV = [["home","홈"],["book","내역"],["plan","예산"],["ai","AI 비서"],["tools","플랜"],["report","리포트"]];
 const svgI = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
 function renderNav(){
-  const items = NAV.map(([k,l]) => `<button class="navbtn" data-nav="${k}" aria-current="${S.view===k || (k==="tools" && S.view==="goal")}">${svgI(k)}<span>${l}</span></button>`).join("");
+  const items = NAV.map(([k,l]) => `<button class="navbtn" data-nav="${k}" aria-current="${S.view===k || (k==="tools" && S.view==="goal") || (k==="book" && S.view==="import")}">${svgI(k)}<span>${l}</span></button>`).join("");
   $("#rail").innerHTML = `<div class="brand"><i></i>Money📖</div>${items}<button class="navbtn" data-nav="settings" aria-current="${S.view==="settings"}">${svgI("gear")}<span>설정</span></button><div class="sync syncline"></div><button class="btn primary add" data-act="add">+ 기록하기</button>`;
   $("#tabbar").innerHTML = items;
 }
@@ -328,7 +328,7 @@ function viewBook(){
   return `${topbar("수입·지출 내역")}${sampleFlag()}
   <section class="sheet">
     <div class="row" style="justify-content:space-between;margin-bottom:8px"><div class="chips">${chips}</div>
-    <div class="row"><input id="bookQ" class="btn sm" style="width:150px" placeholder="메모 검색" value="${esc(S.bookQ||"")}"><button class="btn sm" data-act="exportCsv">CSV 내보내기</button></div></div>
+    <div class="row"><input id="bookQ" class="btn sm" style="width:150px" placeholder="메모 검색" value="${esc(S.bookQ||"")}"><button class="btn sm primary" data-nav="import">↓ 불러오기</button><button class="btn sm" data-act="exportCsv">CSV 내보내기</button></div></div>
     <div class="chips" style="margin-bottom:8px" aria-label="결제수단">${cardChips}</div>
     ${S.bookCard ? `<p class="note" style="margin:0 0 4px">${esc(S.bookCard)} 이번 달 <b class="num">${won(cardSum)}</b> · ${txs.length}건</p>` : ""}
     ${txs.length ? `<div class="txlist">${Object.keys(byDay).map(d => {
@@ -482,7 +482,7 @@ function viewSettings(){
     </section>
     <section class="sheet grid"><h2>백업</h2>
       <p class="note" style="margin:0">이번 달 내역을 엑셀에서 열 수 있는 CSV로 받아요.</p>
-      <div class="row"><button class="btn" data-act="exportCsv">이번 달 CSV 받기</button></div>
+      <div class="row"><button class="btn" data-nav="import">은행·카드 내역 불러오기</button><button class="btn" data-act="exportCsv">이번 달 CSV 받기</button></div>
     </section>
     <section class="sheet grid"><h2>초기화</h2>
       ${S.confirmReset ? `<p class="notice" style="margin:0">설정, 고정비, 목표와 이번 달 기록이 지워져요. 되돌릴 수 없어요.</p><div class="row"><button class="btn danger" data-act="resetYes">지우기</button><button class="btn" data-act="resetNo">취소</button></div>` : `<button class="btn danger" data-act="reset">장부 초기화</button>`}
@@ -984,6 +984,143 @@ async function aiAsk(question, mode = "chat", focus = null){
   }
 }
 
+// ---------- 은행·카드 내역 불러오기 ----------
+const IMP = { items: null, rows: null, headerIdx: -1, map: null, header: [], fileName: "", method: "", err: "", busy: false, aiBusy: false };
+function loadXLSX(){
+  if (window.XLSX) return Promise.resolve();
+  return new Promise((res, rej) => { const s = document.createElement("script"); s.src = "vendor/xlsx.full.min.js"; s.onload = res; s.onerror = () => rej(new Error("엑셀 읽기 도구를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.")); document.head.appendChild(s); });
+}
+async function readTable(file){
+  await loadXLSX();
+  const buf = await file.arrayBuffer();
+  let wb;
+  try {
+    if (/\.(csv|txt)$/i.test(file.name)) {
+      let text;
+      try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch (e) { text = new TextDecoder("euc-kr").decode(buf); }
+      wb = XLSX.read(text.replace(/^﻿/, ""), { type: "string", raw: true });
+    } else wb = XLSX.read(buf, { type: "array", cellDates: true });
+  } catch (e) {
+    throw new Error(/password|encrypt/i.test(String(e.message)) ? "암호가 걸린 파일이에요. 엑셀에서 열어 암호를 풀고 다시 저장한 뒤 올려 주세요." : "파일을 읽지 못했어요. 엑셀(.xlsx·.xls)이나 CSV 파일인지 확인해 주세요.");
+  }
+  let fallback = null;
+  for (const name of wb.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: "" });
+    const h = MBImport.findHeader(rows);
+    if (h.idx >= 0) return { rows, headerIdx: h.idx, map: h.map };
+    if (!fallback && rows.length) fallback = { rows, headerIdx: 0, map: MBImport.guessMap((rows[0] || []).map(String)) };
+  }
+  if (fallback) return fallback;
+  throw new Error("파일에서 거래 내역 표를 찾지 못했어요.");
+}
+function learnedMap(){
+  const m = {};
+  Object.values(D.tx).filter(x => !x.deleted && x.memo).sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach(x => m[MBImport.normText(x.memo)] = x.cat);
+  return m;
+}
+function buildItems(){
+  const recs = MBImport.toRecords(IMP.rows, IMP.map, IMP.headerIdx);
+  const learned = learnedMap();
+  const existing = new Set(Object.values(D.tx).filter(x => !x.deleted).map(x => MBImport.dupKey(x.d, x.amt, x.memo)));
+  const seen = new Set();
+  IMP.items = recs.map(r => {
+    const key = MBImport.dupKey(r.d, r.amt, r.text);
+    const dup = existing.has(key) || seen.has(key); seen.add(key);
+    const cat = MBImport.categorize(r.text, r.type === "in" ? "in" : "out", learned);
+    return { ...r, cat, auto: !!cat, dup, sel: !dup && !r.cancelled && r.type !== "refund" };
+  });
+}
+async function handleImportFile(file){
+  if (!file) return;
+  IMP.busy = true; IMP.err = ""; IMP.fileName = file.name; render();
+  try {
+    const t = await readTable(file);
+    Object.assign(IMP, t);
+    IMP.header = (IMP.rows[IMP.headerIdx] || []).map(h => String(h).trim());
+    buildItems();
+    if (!IMP.items.length) IMP.err = "날짜와 금액이 있는 줄을 찾지 못했어요. 아래 '열 지정'에서 날짜·금액 열을 직접 골라 주세요.";
+  } catch (e) { IMP.err = e.message; IMP.items = null; }
+  IMP.busy = false; render();
+}
+const catOptions = (type, sel) => {
+  const list = type === "in" ? INCOME_CATS : S.settings.cats;
+  const groups = type === "in" ? [["수입", list]] : [["생활비", list.filter(c => c.group === "living")], ["고정비", list.filter(c => c.group === "fixed")], ["저축", list.filter(c => c.group === "save")]];
+  return `<option value="">미분류</option>` + groups.map(([g, cs]) => `<optgroup label="${g}">${cs.map(c => `<option value="${esc(c.id)}" ${c.id === sel ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</optgroup>`).join("");
+};
+function viewImport(){
+  const methodsList = methods();
+  if (!IMP.method || !methodsList.includes(IMP.method)) IMP.method = methodsList[0] || "";
+  const head = `<div class="top"><div><button class="back" data-nav="book">‹ 내역</button><h1>내역 불러오기</h1><div class="note">은행·카드사에서 받은 엑셀(.xlsx·.xls)이나 CSV 파일</div></div></div>`;
+  const pick = `<section class="sheet grid imp-pick">
+      <div class="grid g2" style="align-items:end">
+        <div class="field"><label class="label" for="imp-method">어느 카드·통장 내역인가요?</label><select id="imp-method">${methodsList.map(m => `<option ${m === IMP.method ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></div>
+        <label class="btn primary filebtn" for="imp-file">${IMP.busy ? "읽는 중…" : IMP.items ? "다른 파일 고르기" : "파일 고르기"}<input id="imp-file" type="file" accept=".xlsx,.xls,.csv,.txt,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden></label>
+      </div>
+      ${IMP.fileName ? `<p class="note" style="margin:0">📄 ${esc(IMP.fileName)}</p>` : ""}
+      ${IMP.err ? `<p class="err">${esc(IMP.err)}</p>` : ""}
+      <p class="note" style="margin:0">파일은 이 기기 안에서만 읽어요. 서버로 올리지 않고, 고른 기록만 가계부에 저장돼요.</p>
+    </section>`;
+  if (!IMP.items && !IMP.rows) return head + pick + `<section class="sheet"><h2>파일 받는 곳</h2>${H.kv([
+      ["카드사 (현대·신한·KB 등)", "홈페이지·앱", "이용내역 조회 → 엑셀 다운로드 (기간: 최근 1~3개월)"],
+      ["은행 (신한·기업·국민 등)", "인터넷뱅킹", "거래내역 조회 → 엑셀 저장"],
+      ["토스뱅크·토스", "앱", "엑셀 내보내기가 없으면 다음에 만들 '캡처로 불러오기'를 이용하세요"],
+    ])}<p class="note" style="margin:12px 0 0">메뉴 이름은 회사마다 조금씩 달라요. 아이폰에서는 받은 파일이 '파일' 앱에 저장되고, 여기서 바로 고를 수 있어요.</p></section>`;
+  const cols = IMP.header.map((h, i) => [i, h || `${i + 1}번째 열`]);
+  const colSel = (key, label) => `<div class="field"><label class="label" for="imp-map-${key}">${label}</label><select id="imp-map-${key}" class="imp-map" data-key="${key}"><option value="-1">없음</option>${cols.map(([i, h]) => `<option value="${i}" ${IMP.map[key] === i ? "selected" : ""}>${esc(h)}</option>`).join("")}</select></div>`;
+  const items = IMP.items || [];
+  const sel = items.filter(x => x.sel), outSum = sel.filter(x => x.type !== "in").reduce((a, x) => a + x.amt, 0), inSum = sel.filter(x => x.type === "in").reduce((a, x) => a + x.amt, 0);
+  const unknown = items.filter(x => x.sel && !x.cat).length, dups = items.filter(x => x.dup).length;
+  const list = items.map((x, i) => {
+    const badges = [x.dup ? H.pill("이미 있음", "near") : "", x.cancelled ? H.pill("취소", "over") : "", x.type === "refund" ? H.pill("환불", "over") : "", !x.cat && x.sel ? H.pill("미분류", "near") : ""].join("");
+    return `<div class="imp-row ${x.sel ? "" : "off"}">
+      <input type="checkbox" data-impsel="${i}" ${x.sel ? "checked" : ""} aria-label="가져오기 선택">
+      <div class="imp-main"><div class="imp-t">${esc(x.text || "(내용 없음)")} ${badges}</div><div class="note">${esc(x.d.slice(5).replace("-", "."))}</div></div>
+      <select data-impcat="${i}" aria-label="카테고리">${catOptions(x.type === "in" ? "in" : "out", x.cat)}</select>
+      <span class="num imp-a ${x.type === "in" ? "c-in" : ""}">${x.type === "in" ? "+" : "−"}${won(x.amt)}</span>
+    </div>`;
+  }).join("");
+  return head + pick + `
+    <details class="sheet adv"><summary>열 지정 (자동으로 찾았어요 · 틀리면 바꾸기)</summary><div class="grid g3" style="margin-top:12px">${colSel("date", "날짜")}${colSel("text", "내용·가맹점")}${colSel("amount", "금액 (카드)")}${colSel("out", "출금 (통장)")}${colSel("in", "입금 (통장)")}${colSel("status", "취소 여부")}</div></details>
+    <section class="sheet">
+      <h2>${items.length}건 찾았어요 <small>${dups ? `이미 있는 ${dups}건은 빼뒀어요` : ""}</small></h2>
+      <div class="row" style="margin-bottom:8px"><button class="btn sm" data-act="impAll">모두 선택</button><button class="btn sm" data-act="impNone">모두 해제</button>
+        ${unknown && sb && D.user ? `<button class="btn sm ai-ask" data-act="impAI" ${IMP.aiBusy ? "disabled" : ""}>${IMP.aiBusy ? "AI가 분류하는 중…" : `✦ 미분류 ${unknown}건 AI로 분류`}</button>` : ""}</div>
+      <div class="imp-list">${list || `<p class="note">가져올 기록이 없어요.</p>`}</div>
+    </section>
+    <div class="imp-bar"><span><b>${sel.length}건</b> <span class="note">지출 ${won(outSum)}${inSum ? ` · 수입 ${won(inSum)}` : ""}</span></span><button class="btn primary" data-act="impDo" ${sel.length ? "" : "disabled"}>가계부에 넣기</button></div>`;
+}
+async function importAI(){
+  const targets = IMP.items.map((x, i) => ({ x, i })).filter(o => o.x.sel && !o.x.cat).slice(0, 150);
+  if (!targets.length) return;
+  IMP.aiBusy = true; render();
+  try {
+    const { data } = await sb.auth.getSession();
+    const res = await fetch(CFG.supabaseUrl + "/functions/v1/ai", {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.session.access_token, apikey: CFG.supabaseAnonKey },
+      body: JSON.stringify({ mode: "classify",
+        items: targets.map(o => ({ i: o.i, text: o.x.text, amt: o.x.amt, type: o.x.type === "in" ? "in" : "out" })),
+        categories: { out: S.settings.cats.map(c => ({ id: c.id, name: c.name, group: GROUP_LABEL[c.group] })), in: INCOME_CATS.map(c => ({ id: c.id, name: c.name })) } }),
+    });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || "AI 분류에 실패했어요");
+    const valid = new Set([...S.settings.cats.map(c => c.id), ...INCOME_CATS.map(c => c.id)]);
+    let n = 0;
+    for (const [i, cat] of Object.entries(j.result || {})) { const it = IMP.items[Number(i)]; if (it && !it.cat && valid.has(cat)) { it.cat = cat; n++; } }
+    toast(`AI가 ${n}건을 분류했어요. 확인 후 넣어 주세요`);
+  } catch (e) { toast(e.message || "AI 분류에 실패했어요"); }
+  IMP.aiBusy = false; render();
+}
+function doImport(){
+  const pick = IMP.items.filter(x => x.sel);
+  if (!pick.length) return;
+  const now = Date.now();
+  putTx(pick.map((x, k) => ({ id: uid(), ts: now + k, type: x.type === "in" ? "in" : "out", cat: x.cat || (x.type === "in" ? "inc_etc" : "etc"), amt: x.amt, d: x.d, memo: x.text, method: IMP.method, sample: false, deleted: false })));
+  const latest = pick.map(x => x.d).sort().pop();
+  toast(`${pick.length}건을 가계부에 넣었어요`);
+  Object.assign(IMP, { items: null, rows: null, map: null, header: [], fileName: "", err: "" });
+  S.month = latest.slice(0, 7); S.view = "book"; render(); window.scrollTo(0, 0);
+}
+
 // ---------- add/edit modal ----------
 let M = null;
 function openModal(tx){
@@ -1055,6 +1192,10 @@ document.addEventListener("click", async e => {
   if (d.gadd) { const v = parseAmt($("#gadd-"+CSS.escape(d.gadd)).value); const g = S.settings.goals.find(x=>x.id===d.gadd); if (g && v) { g.saved += v; render(); toast(`${g.name}에 ${won(v)} 추가`); await saveSettings(); } return; }
   switch (d.act) {
     case "add": openModal(); break;
+    case "impAll": IMP.items.forEach(x => x.sel = true); render(); break;
+    case "impNone": IMP.items.forEach(x => x.sel = false); render(); break;
+    case "impAI": importAI(); break;
+    case "impDo": doImport(); break;
     case "aiSend": { const el = $("#aiInput"); const q = el ? el.value : ""; if (q.trim()) aiAsk(q, "chat", AI.focus); break; }
     case "aiStop": if (AI.ctrl) AI.ctrl.abort(); break;
     case "aiClear": AI.msgs = []; AI.err = ""; AI.focus = null; aiSave(); render(); break;
@@ -1178,6 +1319,11 @@ document.addEventListener("change", async e => {
   if (el.classList.contains("budget-in")) { const c = S.settings.cats.find(x=>x.id===el.dataset.cat); if (c) { c.budget = parseAmt(el.value); clearTimeout(budgetTimer); budgetTimer = setTimeout(async()=>{ render(); await saveSettings(); }, 300); } }
   if (el.classList.contains("card-limit")) { const c = S.settings.cards.find(x=>x.id===el.dataset.card); if (c) { c.limit = parseAmt(el.value); await saveSettings(); } }
   if (el.classList.contains("calc-in") && (el.tagName === "SELECT" || el.type === "checkbox")) { onCalcInput(true); return; }
+  if (el.id === "imp-file") { const f = el.files && el.files[0]; el.value = ""; handleImportFile(f); return; }
+  if (el.id === "imp-method") { IMP.method = el.value; return; }
+  if (el.classList.contains("imp-map")) { IMP.map[el.dataset.key] = Number(el.value); buildItems(); IMP.err = IMP.items.length ? "" : IMP.err; render(); return; }
+  if (el.dataset.impcat !== undefined) { const it = IMP.items[Number(el.dataset.impcat)]; if (it) it.cat = el.value || null; render(); return; }
+  if (el.dataset.impsel !== undefined) { const it = IMP.items[Number(el.dataset.impsel)]; if (it) it.sel = el.checked; render(); return; }
   if (el.id === "set-pay") { S.settings.payday = Number(el.value); await saveSettings(); }
 });
 document.addEventListener("keydown", e => {
@@ -1218,10 +1364,10 @@ function render(){
   S.monthDoc = { tx: monthTx(S.month) };
   const [y,m] = S.month.split("-").map(Number); S.prevDoc = { tx: monthTx(ymKey(new Date(y, m-2, 1))) };
   renderNav();
-  $("#fab").hidden = !S.settings || !S.loaded || (S.view === "tools" && !!S.calc) || S.view === "ai";
+  $("#fab").hidden = !S.settings || !S.loaded || (S.view === "tools" && !!S.calc) || S.view === "ai" || S.view === "import";
   if (!S.loaded) { $("#main").innerHTML = `<div class="empty"><strong>장부를 여는 중…</strong></div>`; return; }
   if (!S.settings) { $("#main").innerHTML = viewOnboard(); document.querySelectorAll(".rail .navbtn,.tabbar .navbtn,.rail .add").forEach(n=>n.disabled=true); paintStatus(); return; }
-  const V = { home:viewHome, book:viewBook, plan:viewPlan, goal:viewGoal, tools:viewTools, ai:viewAI, report:viewReport, settings:viewSettings };
+  const V = { home:viewHome, book:viewBook, plan:viewPlan, goal:viewGoal, tools:viewTools, ai:viewAI, import:viewImport, report:viewReport, settings:viewSettings };
   $("#main").innerHTML = (V[S.view] || viewHome)();
   document.documentElement.style.setProperty("--gear", matchMedia("(max-width:860px)").matches ? "inline-block" : "none");
   paintStatus();

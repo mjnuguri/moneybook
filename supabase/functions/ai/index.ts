@@ -40,14 +40,15 @@ Deno.serve(async (req) => {
   const key = Deno.env.get("ZAI_API_KEY");
   if (!key) return json({ error: "AI 키가 아직 설정되지 않았어요 (Supabase Secrets의 ZAI_API_KEY)" }, 500);
 
-  let body: { mode?: string; messages?: { role: string; content: string }[]; context?: string };
+  // deno-lint-ignore no-explicit-any
+  let body: { mode?: string; messages?: { role: string; content: string }[]; context?: string; items?: any[]; categories?: any };
   try { body = await req.json(); } catch { return json({ error: "요청 형식이 잘못됐어요" }, 400); }
-  const mode = body.mode === "report" ? "report" : "chat";
+  const mode = body.mode === "report" ? "report" : body.mode === "classify" ? "classify" : "chat";
   const messages = (Array.isArray(body.messages) ? body.messages : [])
     .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
     .slice(-20)
     .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
-  if (!messages.length || messages[messages.length - 1].role !== "user") return json({ error: "질문이 비어 있어요" }, 400);
+  if (mode !== "classify" && (!messages.length || messages[messages.length - 1].role !== "user")) return json({ error: "질문이 비어 있어요" }, 400);
   const context = String(body.context || "").slice(0, 24000);
 
   // 하루 사용량 제한 (한국 날짜 기준)
@@ -57,6 +58,8 @@ Deno.serve(async (req) => {
   const used = row?.count ?? 0;
   if (used >= limit) return json({ error: `오늘 AI 사용 한도(${limit}회)를 다 썼어요. 내일 다시 이용해 주세요.` }, 429);
   await admin.from("ai_usage").upsert({ user_id: user.id, day, count: used + 1 });
+
+  if (mode === "classify") return classify(key, body);
 
   const primary = mode === "report"
     ? (Deno.env.get("ZAI_MODEL_REPORT") || "glm-5.3")
@@ -93,3 +96,32 @@ Deno.serve(async (req) => {
     headers: { ...cors, "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", "X-Model": model, "X-Remaining": String(limit - used - 1), "Access-Control-Expose-Headers": "X-Model, X-Remaining" },
   });
 });
+
+// 거래 내역 분류: [{i, text, amt, type}] → {"i": "카테고리id"}
+// deno-lint-ignore no-explicit-any
+async function classify(key: string, body: any) {
+  const items = (Array.isArray(body.items) ? body.items : []).slice(0, 150)
+    .map((x: { i: number; text: string; amt: number; type: string }) => ({ i: Number(x.i), text: String(x.text || "").slice(0, 60), amt: Number(x.amt) || 0, type: x.type === "in" ? "in" : "out" }));
+  if (!items.length) return json({ result: {} });
+  const cats = body.categories || {};
+  const list = (arr: { id: string; name: string; group?: string }[]) => (Array.isArray(arr) ? arr : []).slice(0, 60).map((c) => `${c.id}=${c.name}${c.group ? `(${c.group})` : ""}`).join(", ");
+  const system = `한국 은행·카드 거래 내역의 가맹점/내용을 보고 가계부 카테고리 id로 분류해.
+지출 카테고리: ${list(cats.out)}
+수입 카테고리: ${list(cats.in)}
+type이 out이면 지출 카테고리, in이면 수입 카테고리에서만 골라. 사람 이름으로 보이는 이체는 지출 etc, 확실하지 않으면 지출은 etc, 수입은 inc_etc.
+다른 말 없이 JSON 객체 하나만 출력해: {"번호":"카테고리id", ...}`;
+  const model = Deno.env.get("ZAI_MODEL_CHAT") || "glm-5.3-flash";
+  const res = await fetch(ZAI_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model, stream: false, temperature: 0.1, max_tokens: 6000,
+      messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(items.map((x: { i: number; text: string; amt: number; type: string }) => [x.i, x.type, x.text, x.amt])) }] }),
+  });
+  if (!res.ok) return json({ error: "AI 분류에 실패했어요", status: res.status, detail: (await res.text()).slice(0, 300) }, 502);
+  const data = await res.json();
+  const content: string = data?.choices?.[0]?.message?.content || "";
+  const m = content.match(/\{[\s\S]*\}/);
+  let result: Record<string, string> = {};
+  try { result = m ? JSON.parse(m[0]) : {}; } catch { result = {}; }
+  return json({ result, model });
+}
