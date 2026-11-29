@@ -41,14 +41,14 @@ Deno.serve(async (req) => {
   if (!key) return json({ error: "AI 키가 아직 설정되지 않았어요 (Supabase Secrets의 ZAI_API_KEY)" }, 500);
 
   // deno-lint-ignore no-explicit-any
-  let body: { mode?: string; messages?: { role: string; content: string }[]; context?: string; items?: any[]; categories?: any };
+  let body: { mode?: string; messages?: { role: string; content: string }[]; context?: string; items?: any[]; categories?: any; images?: string[] };
   try { body = await req.json(); } catch { return json({ error: "요청 형식이 잘못됐어요" }, 400); }
-  const mode = body.mode === "report" ? "report" : body.mode === "classify" ? "classify" : "chat";
+  const mode = body.mode === "report" ? "report" : body.mode === "classify" ? "classify" : body.mode === "vision" ? "vision" : "chat";
   const messages = (Array.isArray(body.messages) ? body.messages : [])
     .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
     .slice(-20)
     .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
-  if (mode !== "classify" && (!messages.length || messages[messages.length - 1].role !== "user")) return json({ error: "질문이 비어 있어요" }, 400);
+  if (mode !== "classify" && mode !== "vision" && (!messages.length || messages[messages.length - 1].role !== "user")) return json({ error: "질문이 비어 있어요" }, 400);
   const context = String(body.context || "").slice(0, 24000);
 
   // 하루 사용량 제한 (한국 날짜 기준)
@@ -60,6 +60,7 @@ Deno.serve(async (req) => {
   await admin.from("ai_usage").upsert({ user_id: user.id, day, count: used + 1 });
 
   if (mode === "classify") return classify(key, body);
+  if (mode === "vision") return vision(key, body);
 
   const primary = mode === "report"
     ? (Deno.env.get("ZAI_MODEL_REPORT") || "glm-5.3")
@@ -124,4 +125,39 @@ type이 out이면 지출 카테고리, in이면 수입 카테고리에서만 골
   let result: Record<string, string> = {};
   try { result = m ? JSON.parse(m[0]) : {}; } catch { result = {}; }
   return json({ result, model });
+}
+
+// 캡처 읽기: 토스·은행·카드 앱 화면 캡처(최대 5장)에서 거래·대출·보험을 뽑아요
+// deno-lint-ignore no-explicit-any
+async function vision(key: string, body: any) {
+  const images = (Array.isArray(body.images) ? body.images : [])
+    .filter((u: unknown) => typeof u === "string" && /^data:image\/(jpeg|png);base64,/.test(u as string) && (u as string).length < 7_000_000)
+    .slice(0, 5) as string[];
+  if (!images.length) return json({ error: "이미지가 없어요" }, 400);
+  const today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  const prompt = `이 이미지들은 한국 금융 앱(토스, 은행, 카드사)의 화면 캡처야. 오늘은 ${today}.
+화면에 보이는 정보만 정확히 옮겨 적어. 추측하거나 지어내지 마. 안 보이는 값은 null.
+1) transactions: 소비·거래 내역 줄마다 {"date":"YYYY-MM-DD","text":"가맹점/내용","amount":숫자(원, 양수),"type":"out"(지출)|"in"(입금·수입),"cancelled":true|false}
+   - 날짜가 섹션 제목(예: "11월 28일 목")으로만 보이면 그 아래 줄들에 그 날짜를 써. 연도가 없으면 오늘 기준으로 가장 최근 연도.
+   - 합계·소계·잔액·예산 같은 요약 숫자는 거래가 아니니 빼.
+2) loans: 대출 화면이면 {"name":"대출 이름/기관","balance":남은원금,"monthly":월 상환액,"rate":금리(%)}
+3) insurance: 보험 화면이면 {"name":"보험 이름/회사","monthly":월 보험료}
+4) kind: 화면 종류 "spending"|"bank"|"card"|"loan"|"insurance"|"other"
+다른 말 없이 JSON 객체 하나만 출력: {"kind":"...","transactions":[],"loans":[],"insurance":[]}`;
+  const model = Deno.env.get("ZAI_MODEL_VISION") || "glm-5.3-flash";
+  const res = await fetch(ZAI_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model, stream: false, temperature: 0.1, max_tokens: 12000,
+      messages: [{ role: "user", content: [...images.map((url) => ({ type: "image_url", image_url: { url } })), { type: "text", text: prompt }] }] }),
+  });
+  if (!res.ok) return json({ error: "캡처를 읽지 못했어요", status: res.status, detail: (await res.text()).slice(0, 300) }, 502);
+  const data = await res.json();
+  const content: string = data?.choices?.[0]?.message?.content || "";
+  const m = content.match(/\{[\s\S]*\}/);
+  // deno-lint-ignore no-explicit-any
+  let result: any = null;
+  try { result = m ? JSON.parse(m[0]) : null; } catch { result = null; }
+  if (!result) return json({ error: "캡처 내용을 정리하지 못했어요. 더 선명한 캡처로 다시 시도해 주세요.", raw: content.slice(0, 300) }, 502);
+  return json({ result, model, usage: data?.usage || null });
 }

@@ -985,7 +985,65 @@ async function aiAsk(question, mode = "chat", focus = null){
 }
 
 // ---------- 은행·카드 내역 불러오기 ----------
-const IMP = { items: null, rows: null, headerIdx: -1, map: null, header: [], fileName: "", method: "", err: "", busy: false, aiBusy: false };
+const IMP = { items: null, rows: null, headerIdx: -1, map: null, header: [], fileName: "", method: "", err: "", busy: false, aiBusy: false, mode: "file", shots: [], loans: null, ins: null };
+function resetImport(keepMode){ Object.assign(IMP, { items: null, rows: null, map: null, header: [], fileName: "", err: "", loans: null, ins: null, shots: keepMode ? IMP.shots : [] }); }
+// 캡처를 가로 1080px JPEG로 줄여요 (전송량·비용 절약)
+function shrinkImage(file){
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1080 / img.width, 4000 / img.height);
+      const c = document.createElement("canvas"); c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      res(c.toDataURL("image/jpeg", 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("이미지를 열지 못했어요")); };
+    img.src = url;
+  });
+}
+async function addShots(files){
+  IMP.err = "";
+  for (const f of [...files].slice(0, 5 - IMP.shots.length)) {
+    try { IMP.shots.push({ name: f.name, url: await shrinkImage(f) }); } catch (e) { IMP.err = e.message; }
+  }
+  if (files.length > 5) IMP.err = "캡처는 한 번에 5장까지 읽을 수 있어요.";
+  render();
+}
+function itemsFromRecs(recs){
+  const learned = learnedMap();
+  const existing = new Set(Object.values(D.tx).filter(x => !x.deleted).map(x => MBImport.dupKey(x.d, x.amt, x.memo)));
+  const seen = new Set();
+  return recs.map(r => {
+    const key = MBImport.dupKey(r.d, r.amt, r.text);
+    const dup = existing.has(key) || seen.has(key); seen.add(key);
+    const cat = MBImport.categorize(r.text, r.type === "in" ? "in" : "out", learned);
+    return { ...r, cat, auto: !!cat, dup, sel: !dup && !r.cancelled && r.type !== "refund" };
+  });
+}
+async function readShots(){
+  if (!IMP.shots.length) return;
+  if (!sb || !D.user) { IMP.err = "캡처 읽기는 로그인한 상태에서만 쓸 수 있어요."; render(); return; }
+  IMP.busy = true; IMP.err = ""; render();
+  try {
+    const { data } = await sb.auth.getSession();
+    const res = await fetch(CFG.supabaseUrl + "/functions/v1/ai", {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.session.access_token, apikey: CFG.supabaseAnonKey },
+      body: JSON.stringify({ mode: "vision", images: IMP.shots.map(s => s.url) }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j.error || "캡처를 읽지 못했어요");
+    const r = j.result || {};
+    const recs = (Array.isArray(r.transactions) ? r.transactions : []).map(t => {
+      const d = MBImport.parseDate(t.date); const amt = Math.round(Math.abs(Number(t.amount) || 0));
+      return d && amt ? { d, text: String(t.text || "").slice(0, 60), amt, type: t.type === "in" ? "in" : "out", cancelled: !!t.cancelled } : null;
+    }).filter(Boolean);
+    IMP.items = itemsFromRecs(recs);
+    IMP.loans = (Array.isArray(r.loans) ? r.loans : []).filter(l => l && (l.monthly || l.balance)).map(l => ({ name: String(l.name || "대출").slice(0, 40), balance: Math.round(Number(l.balance) || 0), monthly: Math.round(Number(l.monthly) || 0), rate: Number(l.rate) || null, sel: !!l.monthly }));
+    IMP.ins = (Array.isArray(r.insurance) ? r.insurance : []).filter(x => x && x.monthly).map(x => ({ name: String(x.name || "보험").slice(0, 40), monthly: Math.round(Number(x.monthly) || 0), sel: true }));
+    if (!recs.length && !IMP.loans.length && !IMP.ins.length) IMP.err = "캡처에서 거래·대출·보험 정보를 찾지 못했어요. 내역이 잘 보이는 화면으로 다시 캡처해 주세요.";
+  } catch (e) { IMP.err = e.message; }
+  IMP.busy = false; render();
+}
 function loadXLSX(){
   if (window.XLSX) return Promise.resolve();
   return new Promise((res, rej) => { const s = document.createElement("script"); s.src = "vendor/xlsx.full.min.js"; s.onload = res; s.onerror = () => rej(new Error("엑셀 읽기 도구를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.")); document.head.appendChild(s); });
@@ -1050,7 +1108,17 @@ const catOptions = (type, sel) => {
 function viewImport(){
   const methodsList = methods();
   if (!IMP.method || !methodsList.includes(IMP.method)) IMP.method = methodsList[0] || "";
-  const head = `<div class="top"><div><button class="back" data-nav="book">‹ 내역</button><h1>내역 불러오기</h1><div class="note">은행·카드사에서 받은 엑셀(.xlsx·.xls)이나 CSV 파일</div></div></div>`;
+  const head = `<div class="top"><div><button class="back" data-nav="book">‹ 내역</button><h1>내역 불러오기</h1><div class="note">${IMP.mode === "shot" ? "토스·은행·카드 앱 화면 캡처를 AI가 읽어요" : "은행·카드사에서 받은 엑셀(.xlsx·.xls)이나 CSV 파일"}</div></div></div>
+    <div class="seg imp-seg"><button data-impmode="file" aria-pressed="${IMP.mode === "file"}">엑셀·CSV 파일</button><button data-impmode="shot" aria-pressed="${IMP.mode === "shot"}">✦ 캡처로 불러오기</button></div>`;
+  const methodSel = `<div class="field"><label class="label" for="imp-method">어느 카드·통장 내역인가요?</label><select id="imp-method">${methodsList.map(m => `<option ${m === IMP.method ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></div>`;
+  const shotPick = `<section class="sheet grid imp-pick">
+      <div class="shots">${IMP.shots.map((s, i) => `<div class="shot"><img src="${s.url}" alt="캡처 ${i + 1}"><button class="shot-x" data-shotdel="${i}" aria-label="빼기">×</button></div>`).join("")}
+        ${IMP.shots.length < 5 ? `<label class="shot add" for="imp-shot"><span>＋</span><small>캡처 추가<br>(최대 5장)</small><input id="imp-shot" type="file" accept="image/png,image/jpeg,image/heic,image/*" multiple hidden></label>` : ""}</div>
+      ${methodSel}
+      <button class="btn primary" data-act="shotRead" ${IMP.shots.length && !IMP.busy ? "" : "disabled"}>${IMP.busy ? "AI가 캡처를 읽는 중… (10~30초)" : IMP.items || IMP.loans ? "다시 읽기" : `✦ AI로 읽기${IMP.shots.length ? ` (${IMP.shots.length}장)` : ""}`}</button>
+      ${IMP.err ? `<p class="err">${esc(IMP.err)}</p>` : ""}
+      <p class="note" style="margin:0">토스 <b>소비 내역</b>, <b>대출</b>, <b>보험</b> 화면을 캡처해 올리면 거래는 가계부로, 대출·보험은 고정비로 넣을 수 있어요. 캡처는 AI(Z.ai)로 전송되니 계좌번호·카드번호는 가리고 올려 주세요. 읽은 숫자는 꼭 확인하세요.</p>
+    </section>`;
   const pick = `<section class="sheet grid imp-pick">
       <div class="grid g2" style="align-items:end">
         <div class="field"><label class="label" for="imp-method">어느 카드·통장 내역인가요?</label><select id="imp-method">${methodsList.map(m => `<option ${m === IMP.method ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></div>
@@ -1060,12 +1128,16 @@ function viewImport(){
       ${IMP.err ? `<p class="err">${esc(IMP.err)}</p>` : ""}
       <p class="note" style="margin:0">파일은 이 기기 안에서만 읽어요. 서버로 올리지 않고, 고른 기록만 가계부에 저장돼요.</p>
     </section>`;
+  if (IMP.mode === "shot") return head + shotPick + importPreview(true);
   if (!IMP.items && !IMP.rows) return head + pick + `<section class="sheet"><h2>파일 받는 곳</h2>${H.kv([
       ["카드사 (현대·신한·KB 등)", "홈페이지·앱", "이용내역 조회 → 엑셀 다운로드 (기간: 최근 1~3개월)"],
       ["은행 (신한·기업·국민 등)", "인터넷뱅킹", "거래내역 조회 → 엑셀 저장"],
       ["토스뱅크·토스", "앱", "엑셀 내보내기가 없으면 다음에 만들 '캡처로 불러오기'를 이용하세요"],
     ])}<p class="note" style="margin:12px 0 0">메뉴 이름은 회사마다 조금씩 달라요. 아이폰에서는 받은 파일이 '파일' 앱에 저장되고, 여기서 바로 고를 수 있어요.</p></section>`;
-  const cols = IMP.header.map((h, i) => [i, h || `${i + 1}번째 열`]);
+  return head + pick + importPreview(false);
+}
+function importPreview(isShot){
+  const cols = (IMP.header || []).map((h, i) => [i, h || `${i + 1}번째 열`]);
   const colSel = (key, label) => `<div class="field"><label class="label" for="imp-map-${key}">${label}</label><select id="imp-map-${key}" class="imp-map" data-key="${key}"><option value="-1">없음</option>${cols.map(([i, h]) => `<option value="${i}" ${IMP.map[key] === i ? "selected" : ""}>${esc(h)}</option>`).join("")}</select></div>`;
   const items = IMP.items || [];
   const sel = items.filter(x => x.sel), outSum = sel.filter(x => x.type !== "in").reduce((a, x) => a + x.amt, 0), inSum = sel.filter(x => x.type === "in").reduce((a, x) => a + x.amt, 0);
@@ -1079,15 +1151,21 @@ function viewImport(){
       <span class="num imp-a ${x.type === "in" ? "c-in" : ""}">${x.type === "in" ? "+" : "−"}${won(x.amt)}</span>
     </div>`;
   }).join("");
-  return head + pick + `
-    <details class="sheet adv"><summary>열 지정 (자동으로 찾았어요 · 틀리면 바꾸기)</summary><div class="grid g3" style="margin-top:12px">${colSel("date", "날짜")}${colSel("text", "내용·가맹점")}${colSel("amount", "금액 (카드)")}${colSel("out", "출금 (통장)")}${colSel("in", "입금 (통장)")}${colSel("status", "취소 여부")}</div></details>
+  const extras = (IMP.loans && IMP.loans.length ? `<section class="sheet"><h2>대출 ${IMP.loans.length}건 <small>고정비(대출상환)로 등록 · 부채 계산기에 반영</small></h2>${IMP.loans.map((l, i) => `<label class="imp-row extra ${l.sel ? "" : "off"}"><input type="checkbox" data-loansel="${i}" ${l.sel ? "checked" : ""}><div class="imp-main"><div class="imp-t">${esc(l.name)}</div><div class="note">${l.balance ? `남은 원금 ${won(l.balance)}` : ""}${l.rate ? ` · 금리 ${esc(l.rate)}%` : ""}</div></div><span></span><span class="num imp-a">월 ${l.monthly ? won(l.monthly) : "?"}</span></label>`).join("")}</section>` : "")
+    + (IMP.ins && IMP.ins.length ? `<section class="sheet"><h2>보험 ${IMP.ins.length}건 <small>고정비(보험)로 등록</small></h2>${IMP.ins.map((x, i) => `<label class="imp-row extra ${x.sel ? "" : "off"}"><input type="checkbox" data-inssel="${i}" ${x.sel ? "checked" : ""}><div class="imp-main"><div class="imp-t">${esc(x.name)}</div></div><span></span><span class="num imp-a">월 ${won(x.monthly)}</span></label>`).join("")}</section>` : "");
+  const extraCount = (IMP.loans || []).filter(l => l.sel && l.monthly).length + (IMP.ins || []).filter(x => x.sel).length;
+  if (isShot && !IMP.items && !extraCount && !(IMP.loans || []).length) return "";
+  return `${!isShot && IMP.rows ? `
+    <details class="sheet adv"><summary>열 지정 (자동으로 찾았어요 · 틀리면 바꾸기)</summary><div class="grid g3" style="margin-top:12px">${colSel("date", "날짜")}${colSel("text", "내용·가맹점")}${colSel("amount", "금액 (카드)")}${colSel("out", "출금 (통장)")}${colSel("in", "입금 (통장)")}${colSel("status", "취소 여부")}</div></details>` : ""}
+    ${items.length || !isShot ? `
     <section class="sheet">
       <h2>${items.length}건 찾았어요 <small>${dups ? `이미 있는 ${dups}건은 빼뒀어요` : ""}</small></h2>
       <div class="row" style="margin-bottom:8px"><button class="btn sm" data-act="impAll">모두 선택</button><button class="btn sm" data-act="impNone">모두 해제</button>
         ${unknown && sb && D.user ? `<button class="btn sm ai-ask" data-act="impAI" ${IMP.aiBusy ? "disabled" : ""}>${IMP.aiBusy ? "AI가 분류하는 중…" : `✦ 미분류 ${unknown}건 AI로 분류`}</button>` : ""}</div>
       <div class="imp-list">${list || `<p class="note">가져올 기록이 없어요.</p>`}</div>
-    </section>
-    <div class="imp-bar"><span><b>${sel.length}건</b> <span class="note">지출 ${won(outSum)}${inSum ? ` · 수입 ${won(inSum)}` : ""}</span></span><button class="btn primary" data-act="impDo" ${sel.length ? "" : "disabled"}>가계부에 넣기</button></div>`;
+    </section>` : ""}
+    ${extras}
+    <div class="imp-bar"><span><b>${sel.length}건</b>${extraCount ? ` <b>+ 고정비 ${extraCount}건</b>` : ""} <span class="note">지출 ${won(outSum)}${inSum ? ` · 수입 ${won(inSum)}` : ""}</span></span><button class="btn primary" data-act="impDo" ${sel.length || extraCount ? "" : "disabled"}>가계부에 넣기</button></div>`;
 }
 async function importAI(){
   const targets = IMP.items.map((x, i) => ({ x, i })).filter(o => o.x.sel && !o.x.cat).slice(0, 150);
@@ -1111,13 +1189,24 @@ async function importAI(){
   IMP.aiBusy = false; render();
 }
 function doImport(){
-  const pick = IMP.items.filter(x => x.sel);
-  if (!pick.length) return;
+  const pick = (IMP.items || []).filter(x => x.sel);
+  const loans = (IMP.loans || []).filter(l => l.sel && l.monthly), ins = (IMP.ins || []).filter(x => x.sel);
+  if (!pick.length && !loans.length && !ins.length) return;
+  if (loans.length || ins.length) {
+    const day = S.settings.payday || 25;
+    loans.forEach(l => S.settings.fixed.push({ id: uid(), name: l.name, cat: "loan", day, amount: l.monthly }));
+    ins.forEach(x => S.settings.fixed.push({ id: uid(), name: x.name, cat: "ins", day, amount: x.monthly }));
+    S.settings.calc = S.settings.calc || {};
+    if (loans.length) S.settings.calc.loan = { ...(S.settings.calc.loan || {}), existingAnnual: S.settings.fixed.filter(f => f.cat === "loan").reduce((a, f) => a + f.amount, 0) * 12 };
+    if (ins.length) S.settings.calc.insurance = { ...(S.settings.calc.insurance || {}), premium: S.settings.fixed.filter(f => f.cat === "ins").reduce((a, f) => a + f.amount, 0) };
+    saveSettings();
+  }
+  if (!pick.length) { toast(`고정비 ${loans.length + ins.length}건을 등록했어요`); resetImport(); S.view = "plan"; render(); window.scrollTo(0, 0); return; }
   const now = Date.now();
   putTx(pick.map((x, k) => ({ id: uid(), ts: now + k, type: x.type === "in" ? "in" : "out", cat: x.cat || (x.type === "in" ? "inc_etc" : "etc"), amt: x.amt, d: x.d, memo: x.text, method: IMP.method, sample: false, deleted: false })));
   const latest = pick.map(x => x.d).sort().pop();
-  toast(`${pick.length}건을 가계부에 넣었어요`);
-  Object.assign(IMP, { items: null, rows: null, map: null, header: [], fileName: "", err: "" });
+  toast(`${pick.length}건을 가계부에 넣었어요${loans.length + ins.length ? ` · 고정비 ${loans.length + ins.length}건 등록` : ""}`);
+  resetImport();
   S.month = latest.slice(0, 7); S.view = "book"; render(); window.scrollTo(0, 0);
 }
 
@@ -1173,9 +1262,11 @@ function sampleData(){
 
 // ---------- events ----------
 document.addEventListener("click", async e => {
-  const b = e.target.closest("[data-nav],[data-act],[data-mon],[data-edit],[data-mtype],[data-mcat],[data-preset],[data-bf],[data-calc],[data-aiq],[data-delcard],[data-cardf],[data-delfixed],[data-gadd],[data-gdel]");
+  const b = e.target.closest("[data-nav],[data-act],[data-mon],[data-edit],[data-mtype],[data-mcat],[data-preset],[data-bf],[data-calc],[data-aiq],[data-impmode],[data-shotdel],[data-delcard],[data-cardf],[data-delfixed],[data-gadd],[data-gdel]");
   if (!b) return;
   const d = b.dataset;
+  if (d.impmode) { if (IMP.mode !== d.impmode) { IMP.mode = d.impmode; resetImport(); } render(); return; }
+  if (d.shotdel !== undefined) { IMP.shots.splice(Number(d.shotdel), 1); render(); return; }
   if (d.aiq !== undefined) { const q = AI_SUGGEST[Number(d.aiq)]; if (q) aiAsk(q[0], q[1], q[2] || null); return; }
   if (d.calc !== undefined) { const def = CALCS.find(c => c.key === d.calc); if (def && def.link) { S.view = def.link; S.calc = null; } else { S.view = "tools"; S.calc = d.calc || null; } render(); window.scrollTo(0,0); return; }
   if (d.nav) { S.view = d.nav; if (d.nav === "tools") S.calc = null; S.confirmReset = false; render(); window.scrollTo(0,0); return; }
@@ -1196,6 +1287,7 @@ document.addEventListener("click", async e => {
     case "impNone": IMP.items.forEach(x => x.sel = false); render(); break;
     case "impAI": importAI(); break;
     case "impDo": doImport(); break;
+    case "shotRead": readShots(); break;
     case "aiSend": { const el = $("#aiInput"); const q = el ? el.value : ""; if (q.trim()) aiAsk(q, "chat", AI.focus); break; }
     case "aiStop": if (AI.ctrl) AI.ctrl.abort(); break;
     case "aiClear": AI.msgs = []; AI.err = ""; AI.focus = null; aiSave(); render(); break;
@@ -1321,6 +1413,9 @@ document.addEventListener("change", async e => {
   if (el.classList.contains("calc-in") && (el.tagName === "SELECT" || el.type === "checkbox")) { onCalcInput(true); return; }
   if (el.id === "imp-file") { const f = el.files && el.files[0]; el.value = ""; handleImportFile(f); return; }
   if (el.id === "imp-method") { IMP.method = el.value; return; }
+  if (el.id === "imp-shot") { const fs = el.files ? [...el.files] : []; el.value = ""; addShots(fs); return; }
+  if (el.dataset.loansel !== undefined) { const l = IMP.loans[Number(el.dataset.loansel)]; if (l) l.sel = el.checked; render(); return; }
+  if (el.dataset.inssel !== undefined) { const x = IMP.ins[Number(el.dataset.inssel)]; if (x) x.sel = el.checked; render(); return; }
   if (el.classList.contains("imp-map")) { IMP.map[el.dataset.key] = Number(el.value); buildItems(); IMP.err = IMP.items.length ? "" : IMP.err; render(); return; }
   if (el.dataset.impcat !== undefined) { const it = IMP.items[Number(el.dataset.impcat)]; if (it) it.cat = el.value || null; render(); return; }
   if (el.dataset.impsel !== undefined) { const it = IMP.items[Number(el.dataset.impsel)]; if (it) it.sel = el.checked; render(); return; }
