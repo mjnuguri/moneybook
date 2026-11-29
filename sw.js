@@ -1,5 +1,5 @@
 // 오프라인에서도 앱이 열리도록 앱 파일을 캐시해요. 파일을 바꿔 배포할 때 VERSION을 올리세요.
-const VERSION = "mb-v7";
+const VERSION = "mb-v8";
 const ASSETS = ["./","./index.html","./style.css","./app.js","./calc.js","./config.js","./vendor/supabase.js","./manifest.webmanifest","./icons/icon-180.png","./icons/icon-192.png","./icons/icon-512.png","./icons/favicon-32.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

@@ -202,11 +202,12 @@ const ICONS = {
   book:'<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M9 9h6M9 13h6"/>',
   plan:'<circle cx="12" cy="12" r="8"/><path d="M12 4v8l6 4"/>',
   goal:'<path d="M5 21V4m0 0h11l-2 4 2 4H5"/>',
+  ai:'<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
   tools:'<rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 7h8M8 11.5h2M12 11.5h0M16 11.5h0M8 15.5h2M12 15.5h0M16 15.5v2"/>',
   report:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
-const NAV = [["home","홈"],["book","내역"],["plan","예산"],["tools","플랜"],["report","리포트"]];
+const NAV = [["home","홈"],["book","내역"],["plan","예산"],["ai","AI 비서"],["tools","플랜"],["report","리포트"]];
 const svgI = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
 function renderNav(){
   const items = NAV.map(([k,l]) => `<button class="navbtn" data-nav="${k}" aria-current="${S.view===k || (k==="tools" && S.view==="goal")}">${svgI(k)}<span>${l}</span></button>`).join("");
@@ -261,6 +262,7 @@ function viewHome(){
         <div class="note" style="margin-top:8px">통장 잔액 추정 <b class="num">${won(balance)}</b></div>
       </div>
     </section>
+    ${sb && D.user ? `<button class="ai-entry" data-nav="ai"><span class="ai-orb sm">✦</span><span><b>AI 비서에게 물어보기</b><span class="note">"이번 달 돈 어디서 샜어?" · 월간 리포트</span></span><span class="chev">›</span></button>` : ""}
     ${fixedPending.length ? `<div class="notice row" style="justify-content:space-between"><span>이번 달 고정비 ${fixedPending.length}건(${won(fixedPending.reduce((a,f)=>a+f.amount,0))})이 아직 기록되지 않았어요.</span><button class="btn sm" data-act="applyFixed">한 번에 기록</button></div>`:""}
     <div class="grid g2">
       <section class="sheet"><h2>카테고리별 예산 <small><button class="btn sm" data-nav="plan">예산 조정</button></small></h2>
@@ -810,7 +812,7 @@ function viewTools(){
       const { fields, v } = calcValues(def);
       const vis = fields.filter(f => !f.show || f.show(v));
       const basic = vis.filter(f => !f.adv), adv = vis.filter(f => f.adv);
-      return `<div class="top"><div><button class="back" data-calc="">‹ 플랜</button><h1>${esc(def.title)}</h1><div class="note">${esc(def.desc)}</div></div></div>
+      return `<div class="top"><div><button class="back" data-calc="">‹ 플랜</button><h1>${esc(def.title)}</h1><div class="note">${esc(def.desc)}</div></div>${sb ? `<div class="topactions"><button class="btn sm ai-ask" data-act="calcAsk">✦ AI에게 물어보기</button></div>` : ""}</div>
       <div class="calc-grid">
         <section class="sheet calc-form">${basic.length ? basic.map(f => fieldHtml(f, v[f.id])).join("") : `<p class="note" style="margin:0">가계부에 등록된 정보로 계산해요.</p>`}
           ${adv.length ? `<details class="adv"><summary>세부 조건</summary><div class="grid">${adv.map(f => fieldHtml(f, v[f.id])).join("")}</div></details>` : ""}</section>
@@ -835,6 +837,151 @@ function onCalcInput(rerenderForm){
   fields.forEach(f => { if (f.shared) S.settings.profile[f.id] = v[f.id]; else mine[f.id] = v[f.id]; });
   if (rerenderForm) render(); else { const out = $("#calcOut"); if (out) out.innerHTML = computeHtml(def, v); }
   clearTimeout(calcSaveTimer); calcSaveTimer = setTimeout(saveSettings, 800);
+}
+
+// ---------- AI 비서 ----------
+const AI = { msgs: null, busy: false, ctrl: null, focus: null, err: "", remaining: null };
+const aiKey = () => "ai:" + (D.user ? D.user.id : "local");
+function aiLoad(){ if (AI.msgs === null || AI.owner !== aiKey()) { AI.msgs = LS.get(aiKey(), []); AI.owner = aiKey(); } return AI.msgs; }
+function aiSave(){ LS.set(aiKey(), AI.msgs.slice(-40)); }
+const AI_SUGGEST = [
+  ["이번 달 돈 어디서 샜는지 알려줘", "chat"],
+  ["내 소득이면 대출 얼마까지 안전해?", "chat", "loan"],
+  ["내 집 마련 계획 현실적으로 세워줘", "chat", "home"],
+  ["은퇴 준비 잘 되고 있어?", "chat", "retire"],
+  ["절세 뭐부터 하면 돼?", "chat", "tax"],
+  ["내 소비 패턴에 맞는 카드·통장 추천해줘", "chat", "cards"],
+];
+const REPORT_PROMPT = "이번 달 가계부를 바탕으로 월간 리포트를 써줘. 1) 한 줄 요약 2) 잘한 점 3) 새는 돈 TOP3와 원인 4) 다음 달 카테고리별 예산 제안 5) 저축·목표 진행 상황 6) 다음 달에 할 일 3가지 순서로.";
+
+// 가계부 요약 (AI에게 보내는 데이터). 이름·메모 일부만, 숫자는 원 단위 정수
+function buildContext(focus){
+  const st = S.settings, p = plan(), now = ymKey(new Date());
+  const [y, m] = now.split("-").map(Number);
+  const months = [0, 1, 2].map(k => ymKey(new Date(y, m - 1 - k, 1)));
+  const summarize = mk => {
+    const txs = monthTx(mk), t = totals(txs), byCat = {};
+    txs.filter(x => x.type !== "in").forEach(x => { const n = catById(x.cat).name; byCat[n] = (byCat[n] || 0) + x.amt; });
+    return { 월: mk, 수입: t.in, 지출: t.out, 고정비지출: t.fixed || 0, 생활비지출: t.living || 0, 저축: t.save, 카테고리별: byCat, 건수: txs.length };
+  };
+  const cur = monthTx(now);
+  const byCard = {}; cur.filter(x => x.type !== "in").forEach(x => byCard[x.method || "미지정"] = (byCard[x.method || "미지정"] || 0) + x.amt);
+  const calcSummary = {};
+  const safe = (k, f) => { try { const r = calcResult(k); if (r) calcSummary[k] = f(r); } catch (e) {} };
+  safe("loan", r => ({ 안전대출금액: Math.round(r.comfortable), 빠듯한금액: Math.round(r.stretch), 규제상최대: Math.round(r.regulatoryMax), 걸리는규제: r.binding, 현재DSR: +(r.currentDsr * 100).toFixed(1) }));
+  safe("home", r => ({ 필요한내돈: Math.round(r.equityNow), 모자란돈: Math.round(r.gapNow), 걸리는개월: r.months }));
+  safe("retire", r => ({ 은퇴때필요자금: Math.round(r.corpus), 현재속도예상: Math.round(r.projected), 필요월저축: Math.round(r.neededMonthly) }));
+  safe("tax", r => ({ 한계세율: +(r.marginal * 100).toFixed(1), 항목: r.steps.map(s => ({ 항목: s.title, 예상환급: Math.round(s.key === "card" ? Math.max(0, s.best - s.now) : s.best || 0), 해당: s.eligible !== false })) }));
+  safe("rent", r => ({ 전세월비용: Math.round(r.jeonseMonthly), 월세월비용: Math.round(r.wolseMonthly), 유리한쪽: r.cheaper === "jeonse" ? "전세" : "월세" }));
+  const inputs = {};
+  if (focus) { const def = CALCS.find(c => c.key === focus); if (def && def.fields) { const { fields, v } = calcValues(def); fields.forEach(f => inputs[f.label] = v[f.id]); } }
+  const ctx = {
+    오늘: today(), 월실수령액: st.income, 월급날: st.payday,
+    배분방식: `${p.p.name} (고정비 ${p.p.needs}% · 생활비 ${p.p.wants}% · 저축 ${p.p.save}%)`,
+    배분금액: { 고정비: Math.round(p.needs), 생활비: Math.round(p.wants), 저축: Math.round(p.save) },
+    생활비예산: Object.fromEntries(st.cats.filter(c => c.group === "living" && c.budget).map(c => [c.name, c.budget])),
+    고정비목록: st.fixed.map(f => ({ 이름: f.name, 카테고리: catById(f.cat).name, 금액: f.amount, 출금일: f.day })),
+    카드: (st.cards || []).map(c => ({ 이름: c.name, 종류: c.kind, 월한도: c.limit || null })),
+    이번달카드별지출: byCard,
+    최근3개월: months.map(summarize),
+    최근기록: [...cur].sort((a, b) => b.d.localeCompare(a.d)).slice(0, 15).map(x => `${x.d.slice(5)} ${x.type === "in" ? "+" : "-"}${x.amt} ${catById(x.cat).name}${x.memo ? " " + x.memo.slice(0, 20) : ""}`),
+    저축목표: st.goals.map(g => ({ 이름: g.name, 목표: g.target, 모은돈: g.saved, 월저축: g.monthly })),
+    프로필: st.profile || {},
+    계산기결과: calcSummary,
+    ...(focus ? { 지금보는계산기: CALCS.find(c => c.key === focus)?.title, 입력값: inputs } : {}),
+  };
+  return JSON.stringify(ctx);
+}
+
+// 아주 작은 마크다운: **굵게**, 목록, 제목, 줄바꿈 (먼저 이스케이프)
+function md(text){
+  const lines = esc(text).split("\n"); let html = "", list = null;
+  const inline = s => s.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  const close = () => { if (list) { html += `</${list}>`; list = null; } };
+  for (const raw of lines) {
+    const l = raw.trimEnd();
+    let mm;
+    if ((mm = l.match(/^\s*[-•*]\s+(.*)/))) { if (list !== "ul") { close(); html += "<ul>"; list = "ul"; } html += `<li>${inline(mm[1])}</li>`; }
+    else if ((mm = l.match(/^\s*\d+[.)]\s+(.*)/))) { if (list !== "ol") { close(); html += "<ol>"; list = "ol"; } html += `<li>${inline(mm[1])}</li>`; }
+    else if ((mm = l.match(/^#{1,4}\s+(.*)/))) { close(); html += `<h4>${inline(mm[1])}</h4>`; }
+    else if (!l.trim()) { close(); }
+    else { close(); html += `<p>${inline(l)}</p>`; }
+  }
+  close(); return html;
+}
+
+function viewAI(){
+  const msgs = aiLoad();
+  const ready = !!(sb && D.user);
+  const bubbles = msgs.map((m, i) => `<div class="msg ${m.role}">${m.role === "assistant" ? `<div class="bot">AI</div>` : ""}<div class="bubble">${m.role === "assistant" ? md(m.content) || (AI.busy && i === msgs.length - 1 ? `<span class="typing"><i></i><i></i><i></i></span>` : "") : esc(m.content)}</div></div>`).join("");
+  return `<div class="top"><div><h1>AI 비서</h1><div class="note">내 가계부를 보고 답해요 · GLM</div></div><div class="topactions">${msgs.length ? `<button class="btn sm" data-act="aiClear">새 대화</button>` : ""}</div></div>
+  ${!ready ? `<div class="notice">AI 비서는 로그인한 상태에서만 쓸 수 있어요. 설정에서 로그인해 주세요.</div>` : ""}
+  <section class="chat">
+    ${msgs.length ? `<div class="msgs" id="msgs">${bubbles}</div>` : `
+      <div class="ai-empty">
+        <div class="ai-orb">✦</div>
+        <h2 style="justify-content:center">무엇이든 물어보세요</h2>
+        <p class="note">이번 달 기록, 예산, 카드, 계산기 결과를 함께 보고 답해요.</p>
+        <button class="btn primary" data-act="aiReport" ${ready ? "" : "disabled"}>이번 달 리포트 받기</button>
+      </div>
+      <div class="chips ai-suggest">${AI_SUGGEST.map(([q, mode, f], i) => `<button data-aiq="${i}" ${ready ? "" : "disabled"}>${esc(q)}</button>`).join("")}</div>`}
+    ${AI.err ? `<p class="err" style="margin:8px 4px">${esc(AI.err)}</p>` : ""}
+    <form class="composer" id="aiForm" onsubmit="return false">
+      <textarea id="aiInput" rows="1" placeholder="${ready ? "예: 다음 달 식비 얼마로 잡을까?" : "로그인하면 쓸 수 있어요"}" ${ready ? "" : "disabled"} maxlength="1000">${esc(AI.draft || "")}</textarea>
+      ${AI.busy ? `<button class="send" data-act="aiStop" type="button" aria-label="멈추기">■</button>` : `<button class="send" data-act="aiSend" type="submit" aria-label="보내기" ${ready ? "" : "disabled"}>↑</button>`}
+    </form>
+    <p class="note ai-foot">AI 답변은 참고용이에요. 대출·투자·세금 결정 전에는 금융기관·홈택스에서 확인하세요. 질문할 때 가계부 요약이 Z.ai(GLM) 서버로 전송돼요.${AI.remaining != null ? ` · 오늘 ${AI.remaining}회 남음` : ""}</p>
+  </section>`;
+}
+function scrollChat(){ const el = $("#msgs"); if (el) el.scrollTop = el.scrollHeight; window.scrollTo(0, document.body.scrollHeight); }
+function paintLastAnswer(){
+  const el = document.querySelector("#msgs .msg.assistant:last-child .bubble");
+  const last = AI.msgs[AI.msgs.length - 1];
+  if (el && last) { el.innerHTML = md(last.content) || `<span class="typing"><i></i><i></i><i></i></span>`; scrollChat(); }
+}
+async function aiAsk(question, mode = "chat", focus = null){
+  if (AI.busy || !question.trim()) return;
+  if (!sb || !D.user) { AI.err = "로그인이 필요해요"; render(); return; }
+  aiLoad(); AI.err = ""; AI.draft = "";
+  AI.msgs.push({ role: "user", content: question.trim() });
+  AI.msgs.push({ role: "assistant", content: "" });
+  AI.busy = true; S.view = "ai"; render(); scrollChat();
+  const history = AI.msgs.slice(0, -1).slice(-12);
+  try {
+    const { data } = await sb.auth.getSession();
+    const token = data.session && data.session.access_token;
+    AI.ctrl = new AbortController();
+    const res = await fetch(CFG.supabaseUrl + "/functions/v1/ai", {
+      method: "POST", signal: AI.ctrl.signal,
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, apikey: CFG.supabaseAnonKey },
+      body: JSON.stringify({ mode, messages: history, context: buildContext(focus) }),
+    });
+    if (!res.ok) {
+      let msg = "AI에 연결하지 못했어요";
+      try { const j = await res.json(); msg = j.error || msg; } catch (e) { if (res.status === 404) msg = "AI 서버 함수가 아직 배포되지 않았어요"; }
+      throw new Error(msg);
+    }
+    const rem = res.headers.get("X-Remaining"); if (rem != null) AI.remaining = Number(rem);
+    const reader = res.body.getReader(), dec = new TextDecoder(); let buf = "", last = AI.msgs[AI.msgs.length - 1], painted = 0;
+    for (;;) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n"); buf = lines.pop();
+      for (const line of lines) {
+        const t = line.trim(); if (!t.startsWith("data:")) continue;
+        const payload = t.slice(5).trim(); if (payload === "[DONE]") continue;
+        try { const j = JSON.parse(payload); const d = j.choices && j.choices[0] && (j.choices[0].delta || j.choices[0].message); if (d && d.content) last.content += d.content; } catch (e) {}
+      }
+      if (Date.now() - painted > 60) { painted = Date.now(); paintLastAnswer(); }
+    }
+    if (!last.content) last.content = "답변을 받지 못했어요. 잠시 후 다시 물어봐 주세요.";
+  } catch (e) {
+    const last = AI.msgs[AI.msgs.length - 1];
+    if (e.name === "AbortError") { if (!last.content) last.content = "(멈춤)"; }
+    else { AI.msgs.pop(); AI.msgs.pop(); AI.draft = question; AI.err = e instanceof TypeError ? "AI 서버에 연결하지 못했어요. 인터넷 연결을 확인하거나, 서버 함수가 아직 배포되지 않았는지 확인해 주세요." : (e.message || "AI에 연결하지 못했어요"); }
+  } finally {
+    AI.busy = false; AI.ctrl = null; aiSave(); render(); scrollChat();
+  }
 }
 
 // ---------- add/edit modal ----------
@@ -889,9 +1036,10 @@ function sampleData(){
 
 // ---------- events ----------
 document.addEventListener("click", async e => {
-  const b = e.target.closest("[data-nav],[data-act],[data-mon],[data-edit],[data-mtype],[data-mcat],[data-preset],[data-bf],[data-calc],[data-delcard],[data-cardf],[data-delfixed],[data-gadd],[data-gdel]");
+  const b = e.target.closest("[data-nav],[data-act],[data-mon],[data-edit],[data-mtype],[data-mcat],[data-preset],[data-bf],[data-calc],[data-aiq],[data-delcard],[data-cardf],[data-delfixed],[data-gadd],[data-gdel]");
   if (!b) return;
   const d = b.dataset;
+  if (d.aiq !== undefined) { const q = AI_SUGGEST[Number(d.aiq)]; if (q) aiAsk(q[0], q[1], q[2] || null); return; }
   if (d.calc !== undefined) { const def = CALCS.find(c => c.key === d.calc); if (def && def.link) { S.view = def.link; S.calc = null; } else { S.view = "tools"; S.calc = d.calc || null; } render(); window.scrollTo(0,0); return; }
   if (d.nav) { S.view = d.nav; if (d.nav === "tools") S.calc = null; S.confirmReset = false; render(); window.scrollTo(0,0); return; }
   if (d.mon) { const [y,m] = S.month.split("-").map(Number); S.month = ymKey(new Date(y, m-1+Number(d.mon), 1)); subscribeMonth(); return; }
@@ -907,6 +1055,11 @@ document.addEventListener("click", async e => {
   if (d.gadd) { const v = parseAmt($("#gadd-"+CSS.escape(d.gadd)).value); const g = S.settings.goals.find(x=>x.id===d.gadd); if (g && v) { g.saved += v; render(); toast(`${g.name}에 ${won(v)} 추가`); await saveSettings(); } return; }
   switch (d.act) {
     case "add": openModal(); break;
+    case "aiSend": { const el = $("#aiInput"); const q = el ? el.value : ""; if (q.trim()) aiAsk(q, "chat", AI.focus); break; }
+    case "aiStop": if (AI.ctrl) AI.ctrl.abort(); break;
+    case "aiClear": AI.msgs = []; AI.err = ""; AI.focus = null; aiSave(); render(); break;
+    case "aiReport": aiAsk(REPORT_PROMPT, "report"); break;
+    case "calcAsk": { const def = CALCS.find(c => c.key === S.calc); AI.focus = S.calc; aiAsk(`'${def ? def.title : "계산기"}' 계산 결과를 내 가계부 상황에 맞게 해석하고, 다음에 할 일을 알려줘.`, "chat", S.calc); break; }
     case "close": M = null; renderModal(); break;
     case "closeBg": if (e.target === b) { M = null; renderModal(); } break;
     case "saveTx": {
@@ -1014,6 +1167,7 @@ document.addEventListener("click", async e => {
 let budgetTimer = null;
 document.addEventListener("input", e => {
   const el = e.target;
+  if (el.id === "aiInput") { el.style.height = "auto"; el.style.height = Math.min(160, el.scrollHeight) + "px"; return; }
   if (el.id === "bookQ") { S.bookQ = el.value; const pos = el.selectionStart; render(); const n = $("#bookQ"); n.focus(); n.setSelectionRange(pos,pos); return; }
   if (el.matches(".num[inputmode=numeric]") && el.id !== "m-amt" || el.id === "m-amt" || el.id === "ob-inc") { const v = fmtInput(el.value); if (v !== el.value) el.value = v; }
   if (el.classList.contains("calc-in") && el.tagName === "INPUT" && el.type !== "checkbox") onCalcInput(false);
@@ -1027,6 +1181,7 @@ document.addEventListener("change", async e => {
   if (el.id === "set-pay") { S.settings.payday = Number(el.value); await saveSettings(); }
 });
 document.addEventListener("keydown", e => {
+  if (e.target.id === "aiInput" && e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); const b = document.querySelector('[data-act="aiSend"]'); if (b) b.click(); return; }
   if (e.key === "Escape" && M) { M = null; renderModal(); }
   if (e.key === "Enter" && M && e.target.closest(".box") && e.target.tagName === "INPUT") { e.preventDefault(); $('[data-act="saveTx"]').click(); }
 });
@@ -1063,10 +1218,10 @@ function render(){
   S.monthDoc = { tx: monthTx(S.month) };
   const [y,m] = S.month.split("-").map(Number); S.prevDoc = { tx: monthTx(ymKey(new Date(y, m-2, 1))) };
   renderNav();
-  $("#fab").hidden = !S.settings || !S.loaded || (S.view === "tools" && !!S.calc);
+  $("#fab").hidden = !S.settings || !S.loaded || (S.view === "tools" && !!S.calc) || S.view === "ai";
   if (!S.loaded) { $("#main").innerHTML = `<div class="empty"><strong>장부를 여는 중…</strong></div>`; return; }
   if (!S.settings) { $("#main").innerHTML = viewOnboard(); document.querySelectorAll(".rail .navbtn,.tabbar .navbtn,.rail .add").forEach(n=>n.disabled=true); paintStatus(); return; }
-  const V = { home:viewHome, book:viewBook, plan:viewPlan, goal:viewGoal, tools:viewTools, report:viewReport, settings:viewSettings };
+  const V = { home:viewHome, book:viewBook, plan:viewPlan, goal:viewGoal, tools:viewTools, ai:viewAI, report:viewReport, settings:viewSettings };
   $("#main").innerHTML = (V[S.view] || viewHome)();
   document.documentElement.style.setProperty("--gear", matchMedia("(max-width:860px)").matches ? "inline-block" : "none");
   paintStatus();
