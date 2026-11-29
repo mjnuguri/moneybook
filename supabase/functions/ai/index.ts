@@ -66,8 +66,8 @@ Deno.serve(async (req) => {
     messages: [{ role: "system", content: `${SYSTEM}\n\n[가계부 데이터]\n${context}` }, ...messages],
     stream: true,
     temperature: 0.6,
-    max_tokens: mode === "report" ? 3000 : 1200,
-    thinking: { type: "disabled" },
+    // GLM-5.3은 항상 추론(thinking)을 해서 끌 수 없어요. 추론 토큰까지 고려해 넉넉히 잡아요
+    max_tokens: mode === "report" ? 6000 : 3000,
   });
   const call = (model: string) => fetch(ZAI_URL, {
     method: "POST",

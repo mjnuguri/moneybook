@@ -871,7 +871,7 @@ function buildContext(focus){
   safe("loan", r => ({ 안전대출금액: Math.round(r.comfortable), 빠듯한금액: Math.round(r.stretch), 규제상최대: Math.round(r.regulatoryMax), 걸리는규제: r.binding, 현재DSR: +(r.currentDsr * 100).toFixed(1) }));
   safe("home", r => ({ 필요한내돈: Math.round(r.equityNow), 모자란돈: Math.round(r.gapNow), 걸리는개월: r.months }));
   safe("retire", r => ({ 은퇴때필요자금: Math.round(r.corpus), 현재속도예상: Math.round(r.projected), 필요월저축: Math.round(r.neededMonthly) }));
-  safe("tax", r => ({ 한계세율: +(r.marginal * 100).toFixed(1), 항목: r.steps.map(s => ({ 항목: s.title, 예상환급: Math.round(s.key === "card" ? Math.max(0, s.best - s.now) : s.best || 0), 해당: s.eligible !== false })) }));
+  safe("tax", r => ({ 한계세율: +(r.marginal * 100).toFixed(1), 항목: r.steps.map(s => ({ 항목: s.title, 예상환급: Math.round(s.key === "card" ? Math.max(0, s.best - s.now) : s.best || 0), 해당: s.eligible !== false, 시점: s.key === "isa" ? "ISA 만기 후 연금 이전 때 (올해 아님)" : "올해 연말정산" })) }));
   safe("rent", r => ({ 전세월비용: Math.round(r.jeonseMonthly), 월세월비용: Math.round(r.wolseMonthly), 유리한쪽: r.cheaper === "jeonse" ? "전세" : "월세" }));
   const inputs = {};
   if (focus) { const def = CALCS.find(c => c.key === focus); if (def && def.fields) { const { fields, v } = calcValues(def); fields.forEach(f => inputs[f.label] = v[f.id]); } }
