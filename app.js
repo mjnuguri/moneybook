@@ -265,6 +265,8 @@ function viewHome(){
         <div class="note" style="margin-top:8px">통장 잔액 추정 <b class="num">${won(balance)}</b></div>
       </div>
     </section>
+    ${budgetAlertCard(t)}
+    ${fixedCard()}
     ${(S.settings.work && S.settings.work.jobs && S.settings.work.jobs.length) ? (() => { const ps = monthPays(S.month); const net = ps.reduce((a, x) => a + x.p.net, 0), min = ps.reduce((a, x) => a + x.p.minutes, 0); return `<button class="ai-entry" data-nav="work"><span class="ai-orb sm" style="background:linear-gradient(140deg,var(--in),#0B7A60)">⏱</span><span><b>이번 달 근무 예상 실수령 ${won(net)}</b><span class="note">${hm(min)} · 근무처 ${ps.filter(x => x.p.minutes).length}곳</span></span><span class="chev">›</span></button>`; })() : ""}
     ${sb && D.user ? `<button class="ai-entry" data-nav="ai"><span class="ai-orb sm">✦</span><span><b>AI 비서에게 물어보기</b><span class="note">"이번 달 돈 어디서 샜어?" · 월간 리포트</span></span><span class="chev">›</span></button>` : ""}
     ${fixedPending.length ? `<div class="notice row" style="justify-content:space-between"><span>이번 달 고정비 ${fixedPending.length}건(${won(fixedPending.reduce((a,f)=>a+f.amount,0))})이 아직 기록되지 않았어요.</span><button class="btn sm" data-act="applyFixed">한 번에 기록</button></div>`:""}
@@ -314,7 +316,37 @@ function goalRow(g){
   const r = g.target ? Math.min(1, g.saved / g.target) : 0;
   let eta = "";
   if (g.monthly > 0 && g.saved < g.target) { const m = Math.ceil((g.target - g.saved) / g.monthly); eta = ` · 월 ${man(g.monthly)}원씩이면 약 ${m}개월`; }
-  return `<div class="goal"><div class="row" style="justify-content:space-between"><b>${esc(g.name)}</b><span class="num note">${won(g.saved)} / ${won(g.target)}</span></div><div class="bar"><i style="width:${r*100}%"></i></div><div class="note">${Math.round(r*100)}% 달성${eta}</div></div>`;
+  const left = Math.max(0, g.target - g.saved);
+  let workLine = "";
+  const jobs = (S.settings.work && S.settings.work.jobs) || [];
+  if (left > 0 && jobs.length && window.MBWork) {
+    const parts = jobs.map(j => { const p = MBWork.monthPay(j, "2099-01", [{ id: "x", job: j.id, date: "2099-01-05", start: j.start, end: j.end, brk: j.brk }], {}); return p.net > 0 ? `${esc(j.name)} ${Math.ceil(left / p.net)}번` : ""; }).filter(Boolean);
+    if (parts.length) workLine = `<div class="note work-goal">⏱ 근무로 채우면: ${parts.join(" · ")} <span class="note">(한 번 근무 실수령 기준, 주휴 제외)</span></div>`;
+  }
+  return `<div class="goal"><div class="row" style="justify-content:space-between"><b>${esc(g.name)}</b><span class="num note">${won(g.saved)} / ${won(g.target)}</span></div><div class="bar"><i style="width:${r*100}%"></i></div><div class="note">${Math.round(r*100)}% 달성${eta}</div>${workLine}</div>`;
+}
+// 5. 다가오는 고정비 / 6. 예산 경고
+function upcomingFixed(){
+  const t = new Date(), ym = ymKey(t), day = t.getDate(), last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+  const done = new Set(monthTx(ym).filter(x => x.fixedId).map(x => x.fixedId));
+  const rest = S.settings.fixed.filter(f => !done.has(f.id) && Math.min(f.day, last) >= day).sort((a, b) => a.day - b.day);
+  return { rest, total: rest.reduce((a, f) => a + f.amount, 0), soon: rest.filter(f => Math.min(f.day, last) - day <= 7) };
+}
+function fixedCard(){
+  if (S.month !== ymKey(new Date()) || !S.settings.fixed.length) return "";
+  const u = upcomingFixed(); if (!u.rest.length) return "";
+  const day = new Date().getDate();
+  return `<section class="sheet"><h2>다가오는 고정비 <small>이번 달 남은 합계 <b class="num">${won(u.total)}</b></small></h2>
+    ${u.rest.slice(0, 5).map(f => { const dd = f.day - day; return `<div class="brow" style="grid-template-columns:minmax(0,1fr) auto"><span>${esc(f.name)} <span class="pill ${dd <= 3 ? "near" : "ok"}">${dd === 0 ? "오늘" : dd + "일 뒤"}</span><div class="note">${f.day}일 · ${esc(catById(f.cat).name)}</div></span><span class="num">${won(f.amount)}</span></div>`; }).join("")}
+    <p class="note" style="margin:8px 0 0">${u.soon.length ? `7일 안에 ${won(u.soon.reduce((a, f) => a + f.amount, 0))}이 빠져나가요. 통장에 남겨두세요.` : "7일 안에 빠져나갈 고정비는 없어요."}</p></section>`;
+}
+function budgetAlertCard(t){
+  const dl = daysLeft(); if (dl <= 0) return "";
+  const warn = S.settings.cats.filter(c => c.group === "living" && c.budget > 0).map(c => ({ c, used: t.byCat[c.id] || 0 })).filter(x => x.used / x.c.budget >= 0.8).sort((a, b) => b.used / b.c.budget - a.used / a.c.budget);
+  if (!warn.length) return "";
+  return `<section class="sheet alert-card"><h2>예산 경고 <small>남은 ${dl}일</small></h2>
+    ${warn.map(({ c, used }) => { const left = c.budget - used, over = left < 0; return `<div class="brow" style="grid-template-columns:minmax(0,1fr) auto"><span>${esc(c.name)} <span class="pill ${over ? "over" : "near"}">${over ? won(-left) + " 초과" : Math.round(used / c.budget * 100) + "%"}</span><div class="note">${over ? "남은 기간엔 쓰지 않는 게 좋아요" : `하루 ${won(left / dl)} 이하로 쓰면 맞춰져요`}</div></span><span class="num">${won(used)} / ${man(c.budget)}</span></div>`; }).join("")}
+    ${sb && D.user ? `<button class="btn sm ai-ask" data-act="aiBudget" style="margin-top:10px">✦ AI에게 아끼는 방법 물어보기</button>` : ""}</section>`;
 }
 
 function viewBook(){
@@ -691,15 +723,19 @@ const CALCS = [
     fields: () => {
       const { tx } = recentTx(3), n = monthsWithData(tx), cards = S.settings.cards || [];
       const kindOf = m => (cards.find(c => c.name === m) || {}).kind;
-      const sum = f => Math.round(tx.filter(x => x.type !== "in" && f(x.method)).reduce((a, x) => a + x.amt, 0) / n * 12 / 10000) * 10000;
+      const yr = String(new Date().getFullYear()), ytd = Object.values(D.tx).filter(x => !x.deleted && x.type !== "in" && x.d.startsWith(yr));
+      const monthsIn = new Set(ytd.map(x => x.d.slice(0, 7))).size;
+      const sum = f => { const a = ytd.filter(x => f(x.method) && catById(x.cat).group !== "save").reduce((s, x) => s + x.amt, 0); if (monthsIn >= 3) return Math.round(a / monthsIn * 12 / 10000) * 10000; return Math.round(tx.filter(x => x.type !== "in" && f(x.method)).reduce((s, x) => s + x.amt, 0) / n * 12 / 10000) * 10000; };
+      const ytdOf = f => ytd.filter(x => f(x.method) && catById(x.cat).group !== "save").reduce((s, x) => s + x.amt, 0);
+      const ytdHelp = f => `올해 실제 ${Math.round(ytdOf(f) / 10000).toLocaleString("ko-KR")}만 원 (${monthsIn}개월 기록) → 1년 추정`;
       return [
         GROSS(),
         F.bool("homeless", "무주택", true, "", { shared:true }),
         F.bool("householder", "세대주", true, "", { shared:true }),
         F.won("pensionPaid", "올해 연금저축+IRP 낸 돈", 0),
         F.won("rentMonthly", "월세 (없으면 0)", 0),
-        F.won("creditSpend", "1년 신용카드 사용액", sum(m => kindOf(m) === "신용"), "가계부 최근 기록으로 추정한 값"),
-        F.won("checkSpend", "1년 체크카드·현금 사용액", sum(m => kindOf(m) === "체크" || m === "현금")),
+        F.won("creditSpend", "1년 신용카드 사용액", sum(m => kindOf(m) === "신용"), ytdHelp(m => kindOf(m) === "신용"), { live: true }),
+        F.won("checkSpend", "1년 체크카드·현금 사용액", sum(m => kindOf(m) === "체크" || m === "현금"), ytdHelp(m => kindOf(m) === "체크" || m === "현금"), { live: true }),
         F.won("subscriptionPaid", "올해 주택청약 낸 돈", 0),
         F.bool("isaLow", "서민형 ISA 대상 (총급여 5천만 원 이하)", false, "", { adv:true }),
       ];
@@ -783,7 +819,7 @@ function calcValues(def){
   const saved = (S.settings.calc || {})[def.key] || {}, prof = S.settings.profile || {};
   const fields = def.fields ? def.fields() : [];
   const v = {};
-  for (const f of fields) { const src = f.shared ? prof : saved; v[f.id] = src[f.id] !== undefined ? src[f.id] : f.def; }
+  for (const f of fields) { const src = f.shared ? prof : saved; v[f.id] = (src[f.id] !== undefined && !(f.live && !saved["_edited_" + f.id])) ? src[f.id] : f.def; }
   return { fields, v };
 }
 function calcResult(key){
@@ -840,7 +876,7 @@ function onCalcInput(rerenderForm){
   const { fields, v } = readCalcForm(def);
   S.settings.calc = S.settings.calc || {}; S.settings.profile = S.settings.profile || {};
   const mine = S.settings.calc[def.key] = { ...(S.settings.calc[def.key] || {}) };
-  fields.forEach(f => { if (f.shared) S.settings.profile[f.id] = v[f.id]; else mine[f.id] = v[f.id]; });
+  fields.forEach(f => { if (f.shared) S.settings.profile[f.id] = v[f.id]; else { if (f.live && mine[f.id] !== v[f.id] && document.activeElement && document.activeElement.dataset.f === f.id) mine["_edited_" + f.id] = true; mine[f.id] = v[f.id]; } });
   if (rerenderForm) render(); else { const out = $("#calcOut"); if (out) out.innerHTML = computeHtml(def, v); }
   clearTimeout(calcSaveTimer); calcSaveTimer = setTimeout(saveSettings, 800);
 }
@@ -1451,6 +1487,7 @@ document.addEventListener("click", async e => {
     case "aiStop": if (AI.ctrl) AI.ctrl.abort(); break;
     case "aiClear": AI.msgs = []; AI.err = ""; AI.focus = null; aiSave(); render(); break;
     case "aiReport": aiAsk(REPORT_PROMPT, "report"); break;
+    case "aiBudget": aiAsk("이번 달 예산을 넘었거나 80% 넘게 쓴 카테고리를 보고, 남은 기간 동안 어떻게 쓰면 예산을 맞출 수 있는지 구체적인 금액으로 알려줘. 다음 달 예산 조정이 필요하면 그것도 제안해줘.", "chat"); break;
     case "calcAsk": { const def = CALCS.find(c => c.key === S.calc); AI.focus = S.calc; aiAsk(`'${def ? def.title : "계산기"}' 계산 결과를 내 가계부 상황에 맞게 해석하고, 다음에 할 일을 알려줘.`, "chat", S.calc); break; }
     case "close": M = null; renderModal(); break;
     case "closeBg": if (e.target === b) { M = null; renderModal(); } break;
