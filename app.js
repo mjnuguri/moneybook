@@ -202,13 +202,14 @@ const ICONS = {
   book:'<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M9 9h6M9 13h6"/>',
   plan:'<circle cx="12" cy="12" r="8"/><path d="M12 4v8l6 4"/>',
   goal:'<path d="M5 21V4m0 0h11l-2 4 2 4H5"/>',
+  tools:'<rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 7h8M8 11.5h2M12 11.5h0M16 11.5h0M8 15.5h2M12 15.5h0M16 15.5v2"/>',
   report:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
-const NAV = [["home","홈"],["book","내역"],["plan","예산"],["goal","목표"],["report","리포트"]];
+const NAV = [["home","홈"],["book","내역"],["plan","예산"],["tools","플랜"],["report","리포트"]];
 const svgI = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
 function renderNav(){
-  const items = NAV.map(([k,l]) => `<button class="navbtn" data-nav="${k}" aria-current="${S.view===k}">${svgI(k)}<span>${l}</span></button>`).join("");
+  const items = NAV.map(([k,l]) => `<button class="navbtn" data-nav="${k}" aria-current="${S.view===k || (k==="tools" && S.view==="goal")}">${svgI(k)}<span>${l}</span></button>`).join("");
   $("#rail").innerHTML = `<div class="brand"><i></i>Money📖</div>${items}<button class="btn primary add" data-act="add">+ 기록하기</button><button class="navbtn" data-nav="settings" aria-current="${S.view==="settings"}">${svgI("gear")}<span>설정</span></button><div class="sync syncline"></div>`;
   $("#tabbar").innerHTML = items;
 }
@@ -487,6 +488,355 @@ function viewSettings(){
   </div>`;
 }
 
+// ---------- 플랜: 계산기 10종 ----------
+const C = window.MBCalc;
+const R = C.RULES;
+const fixedBy = cats => S.settings.fixed.filter(f => cats.includes(f.cat)).reduce((a, f) => a + f.amount, 0);
+const grossGuess = () => Math.round((S.settings.income || 0) * 12 / 0.82 / 1e6) * 1e6;
+// last 3 full-or-current months of expense records
+function recentTx(monthsBack = 3){
+  const [y, m] = ymKey(new Date()).split("-").map(Number), keys = [];
+  for (let k = 0; k < monthsBack; k++) keys.push(ymKey(new Date(y, m - 1 - k, 1)));
+  return { keys, tx: Object.values(D.tx).filter(x => !x.deleted && keys.includes(x.d.slice(0, 7))) };
+}
+const monthsWithData = txs => Math.max(1, new Set(txs.map(x => x.d.slice(0, 7))).size);
+const pct = (n, d = 0) => (n * 100).toFixed(d) + "%";
+const ym = monthsAhead => { const d = new Date(); d.setMonth(d.getMonth() + monthsAhead); return `${d.getFullYear()}년 ${d.getMonth() + 1}월`; };
+const dur = months => months == null ? "50년 넘게" : months < 12 ? `${months}개월` : `${Math.floor(months / 12)}년${months % 12 ? " " + (months % 12) + "개월" : ""}`;
+
+// result building blocks (all values pass through esc or number formatting)
+const H = {
+  head: (label, value, sub = "", tone = "") => `<div class="calc-head ${tone}"><div class="label">${esc(label)}</div><div class="calc-big num">${value}</div>${sub ? `<div class="note">${sub}</div>` : ""}</div>`,
+  kv: rows => `<div class="kv">${rows.filter(Boolean).map(([k, v, s]) => `<div class="kv-row"><span>${esc(k)}${s ? `<small>${s}</small>` : ""}</span><b class="num">${v}</b></div>`).join("")}</div>`,
+  meter: (ratio, marks) => `<div class="meter"><div class="bar ${ratio > 1 ? "over" : ratio > .8 ? "near" : ""}"><i style="width:${Math.min(100, Math.max(0, ratio * 100))}%"></i></div>${marks ? `<div class="meter-marks note">${marks}</div>` : ""}</div>`,
+  notes: list => `<ul class="calc-notes">${list.map(t => `<li>${t}</li>`).join("")}</ul>`,
+  pill: (t, tone) => `<span class="pill ${tone}">${esc(t)}</span>`,
+};
+const ruleNote = `기준: ${R.year}년 일반 규정을 단순화한 추정치예요. 대출·세금 결정 전에는 은행·국세청(홈택스)에서 꼭 확인하세요.`;
+
+// field helpers: type won|pct|num|sel|bool ; shared:true → saved in settings.profile
+const F = {
+  won: (id, label, def, help, extra = {}) => ({ id, label, type:"won", def, help, ...extra }),
+  pct: (id, label, def, help, extra = {}) => ({ id, label, type:"pct", def, help, ...extra }),
+  num: (id, label, def, unit, help, extra = {}) => ({ id, label, type:"num", def, unit, help, ...extra }),
+  sel: (id, label, def, opts, help, extra = {}) => ({ id, label, type:"sel", def, opts, help, ...extra }),
+  bool: (id, label, def, help, extra = {}) => ({ id, label, type:"bool", def, help, ...extra }),
+};
+const GROSS = () => F.won("gross", "세전 연봉", grossGuess(), "원천징수영수증의 총급여. 모르면 월 실수령액으로 추정한 값이에요", { shared:true });
+
+const CALCS = [
+  { key:"split", group:"flow", title:"매달 어떻게 나눌까", desc:"월급을 고정비·생활비·저축으로", link:"plan",
+    status: () => { const p = plan(); return p.inc ? `저축 ${p.p.save}% · 월 ${man(p.save)}원` : "월급 입력 필요"; } },
+  { key:"month", group:"flow", title:"이번 달 예산", desc:"카테고리별 남은 돈", link:"home",
+    status: () => { const t = totals(monthTx(ymKey(new Date()))); return `생활비 ${man(livingBudget() - (t.living || 0))}원 남음`; } },
+  { key:"recurring", group:"flow", title:"정기지출", desc:"매달 빠지는 돈과 구독 점검",
+    status: () => `월 ${man(S.settings.fixed.reduce((a, f) => a + f.amount, 0))}원 · ${S.settings.fixed.length}건`,
+    fields: () => [],
+    compute(){
+      const fx = S.settings.fixed, total = fx.reduce((a, f) => a + f.amount, 0), inc = S.settings.income || 0;
+      if (!fx.length) return H.head("등록된 정기지출", "0원", "예산 탭의 고정비에 월세·통신비·보험·구독을 등록하면 여기서 점검해요");
+      const byCat = {}; fx.forEach(f => byCat[f.cat] = (byCat[f.cat] || 0) + f.amount);
+      const subs = fx.filter(f => f.cat === "subs"), subsSum = subs.reduce((a, f) => a + f.amount, 0);
+      const r = inc ? total / inc : 0;
+      return H.head("매달 자동으로 나가는 돈", won(total), `1년이면 ${won(total * 12)}${inc ? ` · 월급의 ${pct(r)}` : ""}`, r > .5 ? "bad" : "")
+        + (inc ? H.meter(r / .5, "월급의 50% 이내가 권장선이에요") : "")
+        + H.kv(Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([c, v]) => [catById(c).name, won(v), inc ? pct(v / inc, 1) : ""]))
+        + (subs.length ? `<h3 class="calc-sub">구독 ${subs.length}개 · 월 ${won(subsSum)}</h3>` + H.kv(subs.map(f => [f.name, won(f.amount), `1년 ${won(f.amount * 12)}`])) : "")
+        + H.notes([
+          subs.length ? `구독 하나만 정리해도 1년에 평균 ${won(subsSum / subs.length * 12)}을 아껴요.` : "구독(OTT·음악·클라우드)도 고정비에 등록해 두면 새는 돈이 보여요.",
+          "통신비는 알뜰폰 요금제로 바꾸면 보통 월 3~5만 원이 줄어요.",
+          `<button class="btn sm" data-nav="plan">고정비 편집하기</button>`]);
+    } },
+  { key:"loan", group:"check", title:"부채·적정 대출", desc:"내 소득이면 얼마까지 안전할까",
+    status: () => S.settings.income ? `안전 한도 약 ${man(calcResult("loan")?.comfortable || 0)}원` : "월급 입력 필요",
+    fields: () => [
+      GROSS(),
+      F.won("takeHome", "월 실수령액", S.settings.income || 0),
+      F.won("existingAnnual", "기존 대출 1년 원리금", fixedBy(["loan"]) * 12, "신용대출·학자금·할부 등 1년 동안 갚는 원금+이자"),
+      F.pct("rate", "예상 대출 금리", 4.2),
+      F.num("years", "상환 기간", 30, "년"),
+      F.sel("region", "집 위치", "capital", [["capital","수도권"],["local","비수도권"],["none","주택담보 아님"]]),
+      F.won("price", "집값 (모르면 0)", 0, "넣으면 LTV 한도도 같이 계산해요"),
+      F.pct("ltv", "LTV", R.ltvNormal * 100, `규제지역은 보통 ${R.ltvRegulated * 100}%`, { adv:true }),
+      F.pct("stress", "스트레스 가산금리(수도권)", R.stressCapital, "출처에 따라 3.0%p로 안내되기도 해요", { adv:true }),
+      F.pct("dsr", "DSR 한도", R.dsrBank * 100, "은행 40%, 2금융권 50%", { adv:true }),
+      F.won("cap", "수도권 주담대 최대 한도", R.capitalLoanCap, "", { adv:true }),
+    ],
+    calc: v => C.loanCapacity({ ...v, dsr: v.dsr / 100, ltv: v.ltv / 100, stressLocal: R.stressLocal }),
+    compute(v, r){
+      if (!v.gross || !v.takeHome) return H.head("적정 대출", "—", "세전 연봉과 월 실수령액을 입력해 주세요");
+      const lim = x => x === Infinity ? "제한 없음" : won(x);
+      return H.head("안전하게 빌릴 수 있는 돈", won(r.comfortable), `월 상환 ${won(r.payment(r.comfortable))} · 실수령의 25% 이내`, "good")
+        + H.kv([
+          ["조금 빠듯하게 (실수령 35%)", won(r.stretch), `월 ${won(r.payment(r.stretch))}`],
+          ["규제상 최대", won(r.regulatoryMax), `${r.binding} 기준에 걸려요 · 월 ${won(r.payment(r.regulatoryMax))}`],
+        ])
+        + `<h3 class="calc-sub">한도별로 보면</h3>`
+        + H.kv([
+          ["DSR 기준", won(r.byDsr), `스트레스 금리 +${r.stress}%p 반영`],
+          ["LTV 기준", lim(r.byLtv)],
+          v.region === "capital" ? ["수도권 한도", lim(r.byCap)] : null,
+          ["지금 DSR", pct(r.currentDsr, 1), `안전 금액을 빌리면 ${pct(r.dsrAfter(r.comfortable), 1)}`],
+        ])
+        + H.notes([
+          "규제상 최대는 은행이 빌려줄 수 있는 돈이지, 갚기 편한 돈이 아니에요. 생활비·저축을 지키려면 월 상환액을 실수령의 25~30% 안에 두는 게 일반적인 기준이에요.",
+          `금리가 1%p 오르면 안전 금액 기준 월 상환이 ${won(C.pmt(r.comfortable, v.rate + 1, v.years * 12) - r.payment(r.comfortable))} 늘어요.`,
+          ruleNote]);
+    } },
+  { key:"insurance", group:"check", title:"보험", desc:"보험료가 월급에 비해 적당한지",
+    status: () => { const p = fixedBy(["ins"]); return p ? `월 ${man(p)}원` : "보험료 입력"; },
+    fields: () => [ F.won("premium", "매달 내는 보험료 합계", fixedBy(["ins"])), F.won("takeHome", "월 실수령액", S.settings.income || 0) ],
+    compute(v){
+      if (!v.takeHome) return H.head("보험료 비중", "—", "월 실수령액을 입력해 주세요");
+      const r = v.premium / v.takeHome;
+      const [t, tone] = r <= .08 ? ["적정", "ok"] : r <= .12 ? ["점검 필요", "near"] : ["많은 편", "over"];
+      return H.head("월급 대비 보험료", pct(r, 1), `${won(v.premium)} / ${won(v.takeHome)} ${H.pill(t, tone)}`, tone === "over" ? "bad" : "")
+        + H.meter(r / .12, "일반적으로 실수령의 5~8%면 적정, 10%를 넘으면 점검을 권해요")
+        + H.kv([["1년 보험료", won(v.premium * 12)], ["10년이면", won(v.premium * 120)]])
+        + H.notes([
+          "실손보험이 기본이에요. 같은 보장이 겹치는 보험(실손 2개 등)은 중복으로 보상받지 못해요.",
+          "저축·연금 기능이 섞인 보험은 사업비가 빠져서, 같은 돈을 적금·연금저축에 넣는 것과 비교해 보세요.",
+          "부양가족이 있다면 사망 보장은 비싼 종신보다 정기보험으로 필요한 기간만 준비하는 방법도 있어요.",
+          "해지하기 전에는 새 보험 가입이 가능한지(나이·병력) 먼저 확인하세요."]);
+    } },
+  { key:"home", group:"future", title:"내 집 마련", desc:"목표 집까지 얼마나 걸릴까",
+    status: () => { const r = calcResult("home"); return r && r.months != null ? `${dur(r.months)} 후` : "목표 집값 입력"; },
+    fields: () => [
+      F.won("price", "목표 집값", 500000000),
+      F.won("loan", "받을 대출", 200000000, "부채·적정 대출 계산기의 '안전 금액'을 참고하세요"),
+      F.won("savings", "지금 모은 돈", 0),
+      F.won("monthly", "매달 모을 돈", Math.round(plan().save || 500000)),
+      F.pct("returnPct", "모으는 동안 수익률", 3),
+      F.pct("priceGrowthPct", "집값 상승률(연)", 2),
+      F.pct("costRate", "취득세·중개비·이사", 2.5, "집값의 약 2~3%", { adv:true }),
+      F.pct("rate", "대출 금리", 4.2, "", { adv:true }), F.num("years", "대출 기간", 30, "년", "", { adv:true }),
+    ],
+    calc: v => C.homePlan(v),
+    compute(v, r){
+      const pay = C.pmt(v.loan, v.rate, v.years * 12);
+      return H.head("내 집 마련까지", r.months === 0 ? "지금 가능" : dur(r.months), r.months ? `${ym(r.months)} 예상 · 그때 집값 약 ${won(r.priceAt(r.months))}` : "", r.months == null ? "bad" : "good")
+        + H.kv([
+          ["필요한 내 돈 (지금 기준)", won(r.equityNow), `집값 + 부대비용 ${v.costRate}% − 대출`],
+          ["모자란 돈", won(r.gapNow)],
+          ["대출 월 상환", won(pay), `${v.years}년 원리금균등 · 금리 ${v.rate}%`],
+          S.settings.income ? ["월급 대비 상환", pct(pay / S.settings.income), pay / S.settings.income > .3 ? "30%를 넘으면 빠듯해요" : "적정 범위"] : null,
+        ])
+        + H.notes([
+          r.months == null ? "지금 속도로는 50년 안에 닿지 않아요. 매달 모을 돈을 늘리거나 목표 집값·지역을 조정해 보세요." : `매달 ${won(v.monthly * 0.2)}(20%)만 더 모으면 ${dur(C.homePlan({ ...v, monthly: v.monthly * 1.2 }).months)}으로 줄어요.`,
+          "무주택 세대주라면 주택청약을 유지하세요. 청약 자격과 소득공제를 같이 챙길 수 있어요.",
+          ruleNote]);
+    } },
+  { key:"retire", group:"future", title:"은퇴", desc:"노후에 필요한 돈과 매달 모을 돈",
+    status: () => { const r = calcResult("retire"); return r ? `월 ${man(r.neededMonthly)}원 필요` : "나이 입력"; },
+    fields: () => [
+      F.num("age", "지금 나이", 32, "세", "", { shared:true }),
+      F.num("retireAge", "은퇴 나이", 60, "세"),
+      F.num("lifeAge", "기대 수명", 90, "세"),
+      F.won("need", "은퇴 후 월 생활비 (지금 돈 가치)", 2500000),
+      F.won("pension", "예상 국민연금 (월)", 1000000, "국민연금공단 '내 곁에 국민연금' 앱에서 예상액을 볼 수 있어요"),
+      F.won("assets", "지금 모은 노후 자금", 0, "연금저축·IRP·퇴직금 등"),
+      F.won("monthly", "매달 노후 대비 저축", Math.round((plan().save || 0) * 0.3)),
+      F.pct("preReturn", "은퇴 전 수익률", 4, "", { adv:true }),
+      F.pct("postReturn", "은퇴 후 수익률", 3, "", { adv:true }),
+      F.pct("inflation", "물가상승률", 2.5, "", { adv:true }),
+    ],
+    calc: v => C.retirement(v),
+    compute(v, r){
+      const ok = r.shortfall <= 0;
+      return H.head(ok ? "지금 속도면 충분해요" : "매달 이만큼 모아야 해요", ok ? won(r.projected) : won(r.neededMonthly), ok ? `은퇴 때 필요한 돈보다 ${won(-r.shortfall)} 더 모여요` : `지금은 월 ${won(v.monthly)} · ${won(r.neededMonthly - v.monthly)} 부족`, ok ? "good" : "")
+        + H.meter(r.corpus ? r.projected / r.corpus : 0, `필요 자금의 ${r.corpus ? pct(r.projected / r.corpus) : "0%"}를 준비하는 속도예요`)
+        + H.kv([
+          ["은퇴 때 필요한 돈", won(r.corpus), `지금 돈 가치로 ${won(r.corpusToday)}`],
+          ["지금 속도로 모이는 돈", won(r.projected), `${r.years}년 동안`],
+          ["국민연금 외에 매달 필요한 생활비", won(r.gapToday), `은퇴 시점엔 물가 반영 ${won(r.gapAtRetire)}`],
+          ["은퇴 후 기간", `${r.retYears}년`],
+        ])
+        + H.notes([
+          "연금저축·IRP로 모으면 매년 세액공제(최대 16.5%)를 받으면서 노후 자금을 만들 수 있어요. 절세 순서 계산기를 같이 보세요.",
+          "수익률·물가는 가정이라 실제와 달라요. 1년에 한 번씩 다시 계산해 보세요."]);
+    } },
+  { key:"rent", group:"future", title:"월세 vs 전세", desc:"매달 실제로 드는 돈 비교",
+    status: () => { const r = calcResult("rent"); return r ? (r.cheaper === "jeonse" ? "전세가 유리" : "월세가 유리") : "조건 입력"; },
+    fields: () => [
+      F.won("jeonse", "전세 보증금", 300000000),
+      F.won("jeonseLoan", "그중 전세대출", 200000000),
+      F.pct("jeonseRate", "전세대출 금리", 3.8),
+      F.won("wolseDeposit", "월세 보증금", 50000000),
+      F.won("wolse", "월세", 900000),
+      F.pct("oppRate", "내 돈을 예금에 둘 때 금리", 3, "보증금으로 묶이는 내 돈의 기회비용"),
+    ],
+    calc: v => C.rentVsJeonse(v),
+    compute(v, r){
+      const j = r.cheaper === "jeonse";
+      return H.head(j ? "전세가 매달 더 싸요" : "월세가 매달 더 싸요", won(r.gap), `1년이면 ${won(r.gap * 12)} 차이`, "good")
+        + H.kv([
+          ["전세 월 비용", won(r.jeonseMonthly), "대출이자 + 묶인 내 돈의 이자"],
+          ["월세 월 비용", won(r.wolseMonthly), "월세 + 보증금의 이자"],
+          ["전월세 전환율", pct(r.conversion / 100, 2), "이 비율이 대출 금리보다 높으면 보통 전세가 유리"],
+        ])
+        + H.notes([
+          "전세는 보증금을 돌려받지 못할 위험이 있어요. 전세보증금 반환보증(HUG·HF·SGI) 가입이 가능한 집인지 먼저 확인하세요.",
+          "월세는 세액공제(무주택·총급여 8천만 원 이하)를 받을 수 있어 실제 부담이 조금 줄어요."]);
+    } },
+  { key:"tax", group:"future", title:"절세 순서", desc:"연말정산에서 돌려받는 순서",
+    status: () => { const r = calcResult("tax"); return r ? `최대 약 ${man(r.steps.reduce((a, s) => a + (s.best || 0), 0))}원` : "연봉 입력"; },
+    fields: () => {
+      const { tx } = recentTx(3), n = monthsWithData(tx), cards = S.settings.cards || [];
+      const kindOf = m => (cards.find(c => c.name === m) || {}).kind;
+      const sum = f => Math.round(tx.filter(x => x.type !== "in" && f(x.method)).reduce((a, x) => a + x.amt, 0) / n * 12 / 10000) * 10000;
+      return [
+        GROSS(),
+        F.bool("homeless", "무주택", true, "", { shared:true }),
+        F.bool("householder", "세대주", true, "", { shared:true }),
+        F.won("pensionPaid", "올해 연금저축+IRP 낸 돈", 0),
+        F.won("rentMonthly", "월세 (없으면 0)", 0),
+        F.won("creditSpend", "1년 신용카드 사용액", sum(m => kindOf(m) === "신용"), "가계부 최근 기록으로 추정한 값"),
+        F.won("checkSpend", "1년 체크카드·현금 사용액", sum(m => kindOf(m) === "체크" || m === "현금")),
+        F.won("subscriptionPaid", "올해 주택청약 낸 돈", 0),
+        F.bool("isaLow", "서민형 ISA 대상 (총급여 5천만 원 이하)", false, "", { adv:true }),
+      ];
+    },
+    calc: v => C.taxPlan(v),
+    compute(v, r){
+      if (!v.gross) return H.head("절세 순서", "—", "세전 연봉을 입력해 주세요");
+      const steps = [...r.steps].sort((a, b) => (a.cost === 0 ? -1 : 0) - (b.cost === 0 ? -1 : 0) || (b.best || 0) - (a.best || 0));
+      const sum = steps.filter(s => s.eligible !== false && s.key !== "isa").reduce((a, s) => a + (s.key === "card" ? Math.max(0, s.best - s.now) : s.best || 0), 0);
+      return H.head("올해 더 돌려받을 수 있는 돈", "+" + won(sum), `ISA 만기 혜택 제외 · 내 한계세율 약 ${pct(r.marginal, 1)} · 연금 공제율 ${pct(r.pensionRate, 1)}`, "good")
+        + `<ol class="steps">${steps.map(s => {
+          const off = s.eligible === false;
+          const gain = s.key === "card" ? Math.max(0, s.best - s.now) : s.best || 0;
+          return `<li class="${off ? "off" : ""}"><div class="row" style="justify-content:space-between"><b>${esc(s.title)}</b><span class="num ${off ? "" : "c-in"}">${off ? "해당 없음" : (s.key === "isa" ? "만기 때 " : "") + "+" + won(gain)}</span></div>
+            <div class="note">${esc(s.detail)}${s.cost ? ` · 추가로 낼 돈 ${won(s.cost)}` : s.cost === 0 ? " · 돈이 더 들지 않아요" : ""}</div></li>`;
+        }).join("")}</ol>`
+        + H.notes([
+          "돌려받는 세금은 낸 세금(결정세액)보다 많을 수 없어요. 소득이 낮으면 일부 공제는 효과가 없을 수 있어요.",
+          "금액은 연말정산 구조를 단순화한 추정이에요. 실제 환급액은 홈택스 '연말정산 미리보기'로 확인하세요.",
+          ruleNote]);
+    } },
+  { key:"cards", group:"future", title:"통장·카드", desc:"내 소비에 맞는 통장 구조와 카드",
+    status: () => { const { tx } = recentTx(3); return tx.length ? `최근 ${monthsWithData(tx)}개월 분석` : "기록이 쌓이면 분석"; },
+    fields: () => [ GROSS() ],
+    compute(v){
+      const { tx } = recentTx(3), n = monthsWithData(tx), p = plan();
+      const out = tx.filter(x => x.type !== "in" && catById(x.cat).group === "living");
+      const byCat = {}; out.forEach(x => byCat[x.cat] = (byCat[x.cat] || 0) + x.amt / n);
+      const top = Object.entries(byCat).sort((a, b) => b[1] - a[1]).slice(0, 3);
+      const TYPE = { food:"외식·배달 할인형", cafe:"카페·편의점 할인형", trans:"대중교통·주유 할인형", shop:"온라인쇼핑 적립형", home:"마트·생활 할인형", fun:"OTT·문화 할인형", health:"병원·약국 할인형", gift:"포인트 적립형", etc:"전 가맹점 적립형" };
+      const byMethod = {}; tx.filter(x => x.type !== "in").forEach(x => byMethod[x.method || "미지정"] = (byMethod[x.method || "미지정"] || 0) + x.amt / n);
+      const fixedSum = S.settings.fixed.reduce((a, f) => a + f.amount, 0), living = livingBudget();
+      const threshold = v.gross * R.cardThresholdRate / 12;
+      return `<h3 class="calc-sub" style="margin-top:0">통장 4개로 나누기</h3>`
+        + H.kv([
+          ["① 월급통장", won(fixedSum), "월급이 들어오고 고정비·카드값이 빠져나가요"],
+          ["② 생활비통장 (체크카드 연결)", won(living), "매달 이만큼만 옮겨서 쓰면 예산이 저절로 지켜져요"],
+          ["③ 비상금통장 (파킹통장)", won((fixedSum + living) * 3), "3개월 생활비가 목표. 언제든 꺼낼 수 있는 고금리 통장"],
+          ["④ 저축·투자통장", won(p.save), "월급날 자동이체로 먼저 빼두기"],
+        ])
+        + `<h3 class="calc-sub">내 소비에 맞는 카드 혜택</h3>`
+        + (top.length ? H.kv(top.map(([c, amt], i) => [`${i + 1}. ${catById(c).name}`, `월 ${won(amt)}`, TYPE[c] || "전 가맹점 적립형"])) : `<p class="note">최근 3개월 생활비 기록이 없어요. 기록이 쌓이면 많이 쓰는 분야를 찾아드려요.</p>`)
+        + (Object.keys(byMethod).length ? `<h3 class="calc-sub">결제수단별 월평균</h3>` + H.kv(Object.entries(byMethod).sort((a, b) => b[1] - a[1]).map(([k, a]) => [k, won(a)])) : "")
+        + H.notes([
+          v.gross ? `연말정산 기준: 1년에 ${won(v.gross * R.cardThresholdRate)}(월 ${won(threshold)})까지는 혜택 좋은 신용카드, 그 이상은 체크카드를 쓰면 공제를 더 받아요.` : "세전 연봉을 넣으면 신용카드와 체크카드를 바꿀 시점을 알려드려요.",
+          "카드 혜택은 대부분 전월 실적 조건이 있어요. 카드를 여러 장 쓰기보다 주력 1~2장에 몰아 쓰는 게 실적 채우기 쉬워요.",
+          "구체적인 카드·통장 상품 추천은 2단계 AI 비서에서 지원할 예정이에요. 혜택은 자주 바뀌니 카드사 홈페이지에서 꼭 확인하세요."]);
+    } },
+  { key:"fin", group:"future", title:"금융 계산기", desc:"적금·예금·대출 상환·투자 복리",
+    status: () => "적금·예금·대출·투자",
+    fields: () => [
+      F.sel("mode", "계산 종류", "installment", [["installment","적금"],["deposit","예금"],["loan","대출 상환"],["invest","투자 복리"]], "", { rerender:true }),
+      F.won("monthly", "매달 넣는 돈", 500000, "", { show: v => v.mode === "installment" || v.mode === "invest" }),
+      F.won("amount", "예치금", 10000000, "", { show: v => v.mode === "deposit" }),
+      F.won("principal", "대출 원금", 100000000, "", { show: v => v.mode === "loan" }),
+      F.won("initial", "처음 넣는 돈", 0, "", { show: v => v.mode === "invest" }),
+      F.pct("rate", "연 금리·수익률", 3.5),
+      F.num("months", "기간", 12, "개월", "", { show: v => v.mode !== "invest" }),
+      F.num("years", "기간", 10, "년", "", { show: v => v.mode === "invest" }),
+      F.bool("taxFree", "비과세 (이자소득세 15.4% 없음)", false, "", { show: v => v.mode === "installment" || v.mode === "deposit" }),
+      F.bool("compound", "월복리", false, "", { show: v => v.mode === "deposit" }),
+    ],
+    compute(v){
+      if (v.mode === "installment") { const r = C.savingsInstallment(v.monthly, v.rate, v.months, v.taxFree);
+        return H.head("만기에 받는 돈", won(r.net), `세후 이자 ${won(r.interest - r.tax)}`, "good") + H.kv([["낸 돈", won(r.principal)], ["세전 이자", won(r.interest)], ["이자소득세", won(r.tax)], ["실제 연 수익률", pct((r.interest - r.tax) / (v.monthly * (v.months + 1) / 2) / (v.months / 12) / 1, 2), "적금은 돈이 나눠 들어가서 표시 금리의 절반쯤만 붙어요"]]); }
+      if (v.mode === "deposit") { const r = C.deposit(v.amount, v.rate, v.months, v.taxFree, v.compound);
+        return H.head("만기에 받는 돈", won(r.net), `세후 이자 ${won(r.interest - r.tax)}`, "good") + H.kv([["원금", won(r.principal)], ["세전 이자", won(r.interest)], ["이자소득세", won(r.tax)]]); }
+      if (v.mode === "loan") { const T = { equal:"원리금균등", principal:"원금균등", bullet:"만기일시" };
+        const rows = Object.entries(T).map(([k, l]) => { const s = C.loanSchedule(v.principal, v.rate, v.months, k); return [l, won(s.totalInterest), `첫 달 ${won(s.first)}${k === "bullet" ? " · 마지막 달 원금 한 번에" : k === "principal" ? ` → 마지막 ${won(s.last)}` : ""}`]; });
+        const eq = C.loanSchedule(v.principal, v.rate, v.months, "equal");
+        return H.head("원리금균등 월 상환", won(eq.first), `총이자 ${won(eq.totalInterest)}`) + `<h3 class="calc-sub">상환 방식별 총이자</h3>` + H.kv(rows) + H.notes(["원금균등은 처음 부담이 크지만 총이자가 가장 적어요.", "만기일시는 매달 부담이 작지만 총이자가 가장 많아요."]); }
+      const r = C.investCompound(v.initial, v.monthly, v.rate, v.years);
+      return H.head(`${v.years}년 후`, won(r.total), `수익 ${won(r.gain)}`, "good") + H.kv([["넣은 돈", won(r.paid)], ["복리 수익", won(r.gain)], ["수익 비중", pct(r.total ? r.gain / r.total : 0)]]) + H.notes(["수익률은 가정이에요. 투자 상품은 원금 손실이 날 수 있어요."]);
+    } },
+  { key:"goal", group:"future", title:"저축 목표", desc:"여행·비상금처럼 모을 이유", link:"goal",
+    status: () => `${S.settings.goals.length}개 진행 중` },
+];
+const GROUPS = [["flow","내 돈 이렇게 흘러요"],["check","새는 돈 점검하기"],["future","내 집부터 은퇴까지"]];
+
+function calcValues(def){
+  const saved = (S.settings.calc || {})[def.key] || {}, prof = S.settings.profile || {};
+  const fields = def.fields ? def.fields() : [];
+  const v = {};
+  for (const f of fields) { const src = f.shared ? prof : saved; v[f.id] = src[f.id] !== undefined ? src[f.id] : f.def; }
+  return { fields, v };
+}
+function calcResult(key){
+  const def = CALCS.find(c => c.key === key);
+  if (!def || !def.calc) return null;
+  try { return def.calc(calcValues(def).v); } catch (e) { return null; }
+}
+function fieldHtml(f, val){
+  const id = "cf-" + f.id, help = f.help ? `<span class="note">${esc(f.help)}</span>` : "";
+  if (f.type === "bool") return `<label class="switch" for="${id}"><input type="checkbox" id="${id}" class="calc-in" data-f="${esc(f.id)}" ${val ? "checked" : ""}><span>${esc(f.label)}</span></label>`;
+  if (f.type === "sel") return `<div class="field"><label class="label" for="${id}">${esc(f.label)}</label><select id="${id}" class="calc-in" data-f="${esc(f.id)}">${f.opts.map(([k, l]) => `<option value="${esc(k)}" ${k === val ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>${help}</div>`;
+  const shown = f.type === "won" ? fmtInput(val) : String(val ?? "");
+  const unit = f.type === "won" ? "원" : f.type === "pct" ? "%" : (f.unit || "");
+  return `<div class="field"><label class="label" for="${id}">${esc(f.label)}</label><div class="unit-in"><input id="${id}" class="calc-in ${f.type === "won" ? "num" : ""}" data-f="${esc(f.id)}" inputmode="${f.type === "won" ? "numeric" : "decimal"}" value="${esc(shown)}"><span>${unit}</span></div>${help}</div>`;
+}
+function readCalcForm(def){
+  const { fields, v } = calcValues(def);
+  document.querySelectorAll(".calc-in").forEach(el => {
+    const f = fields.find(x => x.id === el.dataset.f); if (!f) return;
+    v[f.id] = f.type === "bool" ? el.checked : f.type === "sel" ? el.value : f.type === "won" ? parseAmt(el.value) : (parseFloat(el.value) || 0);
+  });
+  return { fields, v };
+}
+function computeHtml(def, v){
+  try { return def.compute(v, def.calc ? def.calc(v) : null); }
+  catch (e) { return `<p class="err">계산하지 못했어요. 입력값을 확인해 주세요.</p>`; }
+}
+function viewTools(){
+  if (S.calc) {
+    const def = CALCS.find(c => c.key === S.calc);
+    if (def && def.fields) {
+      const { fields, v } = calcValues(def);
+      const vis = fields.filter(f => !f.show || f.show(v));
+      const basic = vis.filter(f => !f.adv), adv = vis.filter(f => f.adv);
+      return `<div class="top"><div><button class="back" data-calc="">‹ 플랜</button><h1>${esc(def.title)}</h1><div class="note">${esc(def.desc)}</div></div></div>
+      <div class="calc-grid">
+        <section class="sheet calc-form">${basic.length ? basic.map(f => fieldHtml(f, v[f.id])).join("") : `<p class="note" style="margin:0">가계부에 등록된 정보로 계산해요.</p>`}
+          ${adv.length ? `<details class="adv"><summary>세부 조건</summary><div class="grid">${adv.map(f => fieldHtml(f, v[f.id])).join("")}</div></details>` : ""}</section>
+        <section class="sheet calc-out" id="calcOut" aria-live="polite">${computeHtml(def, v)}</section>
+      </div>`;
+    }
+  }
+  return `${topbar("플랜", false)}
+  <p class="note" style="margin:-8px 0 16px">예산부터 내 집·은퇴까지, 가계부 기록으로 계산해요.</p>
+  <div class="grid">${GROUPS.map(([g, label]) => `<section class="sheet"><h2>${label}</h2><div class="tool-list">${CALCS.filter(c => c.group === g).map(c => {
+    const n = CALCS.indexOf(c) + 1; let st = ""; try { st = c.status(); } catch (e) {}
+    return `<button class="tool-row" data-calc="${esc(c.key)}"><span class="tool-n num">${pad(n)}</span><span class="tool-t"><b>${esc(c.title)}</b><span class="note">${esc(c.desc)}</span></span><span class="tool-s">${esc(st)}</span><span class="chev">›</span></button>`;
+  }).join("")}</div></section>`).join("")}
+  <p class="note">${ruleNote}</p></div>`;
+}
+let calcSaveTimer = null;
+function onCalcInput(rerenderForm){
+  const def = CALCS.find(c => c.key === S.calc); if (!def) return;
+  const { fields, v } = readCalcForm(def);
+  S.settings.calc = S.settings.calc || {}; S.settings.profile = S.settings.profile || {};
+  const mine = S.settings.calc[def.key] = { ...(S.settings.calc[def.key] || {}) };
+  fields.forEach(f => { if (f.shared) S.settings.profile[f.id] = v[f.id]; else mine[f.id] = v[f.id]; });
+  if (rerenderForm) render(); else { const out = $("#calcOut"); if (out) out.innerHTML = computeHtml(def, v); }
+  clearTimeout(calcSaveTimer); calcSaveTimer = setTimeout(saveSettings, 800);
+}
+
 // ---------- add/edit modal ----------
 let M = null;
 function openModal(tx){
@@ -539,10 +889,11 @@ function sampleData(){
 
 // ---------- events ----------
 document.addEventListener("click", async e => {
-  const b = e.target.closest("[data-nav],[data-act],[data-mon],[data-edit],[data-mtype],[data-mcat],[data-preset],[data-bf],[data-delcard],[data-cardf],[data-delfixed],[data-gadd],[data-gdel]");
+  const b = e.target.closest("[data-nav],[data-act],[data-mon],[data-edit],[data-mtype],[data-mcat],[data-preset],[data-bf],[data-calc],[data-delcard],[data-cardf],[data-delfixed],[data-gadd],[data-gdel]");
   if (!b) return;
   const d = b.dataset;
-  if (d.nav) { S.view = d.nav; S.confirmReset = false; render(); window.scrollTo(0,0); return; }
+  if (d.calc !== undefined) { const def = CALCS.find(c => c.key === d.calc); if (def && def.link) { S.view = def.link; S.calc = null; } else { S.view = "tools"; S.calc = d.calc || null; } render(); window.scrollTo(0,0); return; }
+  if (d.nav) { S.view = d.nav; if (d.nav === "tools") S.calc = null; S.confirmReset = false; render(); window.scrollTo(0,0); return; }
   if (d.mon) { const [y,m] = S.month.split("-").map(Number); S.month = ymKey(new Date(y, m-1+Number(d.mon), 1)); subscribeMonth(); return; }
   if (d.edit) { const x = S.monthDoc.tx.find(t=>t.id===d.edit); if (x) openModal({...x, type: x.type==="in"?"in":(catById(x.cat).group==="save"?"save":"out")}); return; }
   if (d.mtype) { readModal(); M.type = d.mtype; renderModal(); return; }
@@ -665,12 +1016,14 @@ document.addEventListener("input", e => {
   const el = e.target;
   if (el.id === "bookQ") { S.bookQ = el.value; const pos = el.selectionStart; render(); const n = $("#bookQ"); n.focus(); n.setSelectionRange(pos,pos); return; }
   if (el.matches(".num[inputmode=numeric]") && el.id !== "m-amt" || el.id === "m-amt" || el.id === "ob-inc") { const v = fmtInput(el.value); if (v !== el.value) el.value = v; }
+  if (el.classList.contains("calc-in") && el.tagName === "INPUT" && el.type !== "checkbox") onCalcInput(false);
 });
 document.addEventListener("change", async e => {
   const el = e.target;
   if (el.id === "inc") { S.settings.income = parseAmt(el.value); render(); await saveSettings(); }
   if (el.classList.contains("budget-in")) { const c = S.settings.cats.find(x=>x.id===el.dataset.cat); if (c) { c.budget = parseAmt(el.value); clearTimeout(budgetTimer); budgetTimer = setTimeout(async()=>{ render(); await saveSettings(); }, 300); } }
   if (el.classList.contains("card-limit")) { const c = S.settings.cards.find(x=>x.id===el.dataset.card); if (c) { c.limit = parseAmt(el.value); await saveSettings(); } }
+  if (el.classList.contains("calc-in") && (el.tagName === "SELECT" || el.type === "checkbox")) { onCalcInput(true); return; }
   if (el.id === "set-pay") { S.settings.payday = Number(el.value); await saveSettings(); }
 });
 document.addEventListener("keydown", e => {
@@ -710,10 +1063,10 @@ function render(){
   S.monthDoc = { tx: monthTx(S.month) };
   const [y,m] = S.month.split("-").map(Number); S.prevDoc = { tx: monthTx(ymKey(new Date(y, m-2, 1))) };
   renderNav();
-  $("#fab").hidden = !S.settings || !S.loaded;
+  $("#fab").hidden = !S.settings || !S.loaded || (S.view === "tools" && !!S.calc);
   if (!S.loaded) { $("#main").innerHTML = `<div class="empty"><strong>장부를 여는 중…</strong></div>`; return; }
   if (!S.settings) { $("#main").innerHTML = viewOnboard(); document.querySelectorAll(".rail .navbtn,.tabbar .navbtn,.rail .add").forEach(n=>n.disabled=true); paintStatus(); return; }
-  const V = { home:viewHome, book:viewBook, plan:viewPlan, goal:viewGoal, report:viewReport, settings:viewSettings };
+  const V = { home:viewHome, book:viewBook, plan:viewPlan, goal:viewGoal, tools:viewTools, report:viewReport, settings:viewSettings };
   $("#main").innerHTML = (V[S.view] || viewHome)();
   document.documentElement.style.setProperty("--gear", matchMedia("(max-width:860px)").matches ? "inline-block" : "none");
   paintStatus();
