@@ -388,8 +388,8 @@ function viewPlan(){
       ${[["needs","고정비","c-in"],["wants","생활비",""],["save","저축","c-save"]].map(([k,l,c]) => `<div class="field"><label class="label" for="sp-${k}">${l}</label>
         <div class="split-in"><input id="sp-${k}" data-split="${k}" type="number" inputmode="decimal" min="0" max="100" step="0.1" value="${fp(sp[k])}"><span>%</span></div>
         <input type="range" data-split="${k}" min="0" max="100" step="1" value="${sp[k]}" aria-label="${l} 비율">
-        <div class="split-amt"><input class="num ${c}" inputmode="numeric" data-splitamt="${k}" value="${fmtInput(Math.round((st.income||0) * sp[k] / 100))}" aria-label="${l} 금액"><span>원</span></div></div>`).join("")}
-      <p class="note" style="grid-column:1/-1;margin:0">비율(%)이나 금액(원) 중 편한 쪽을 적으세요. 고정비·생활비를 바꾸면 저축이, 저축을 바꾸면 생활비가 자동으로 맞춰져서 합계는 늘 실수령액과 같아요.</p>
+        <div class="split-amt"><input class="num ${c}" inputmode="numeric" data-splitamt="${k}" value="${fmtInput(Math.round((st.income||0) * sp[k] / 100)) || "0"}" aria-label="${l} 금액"><span>원</span></div></div>`).join("")}
+      <p class="note" style="grid-column:1/-1;margin:0">비율(%)이나 금액(원) 중 편한 쪽을 적으세요. 고정비·생활비를 바꾸면 저축이, 저축을 바꾸면 생활비가 자동으로 맞춰져서 합계는 늘 실수령액과 같아요. 실수령액이 바뀌면 고정비·생활비 금액은 그대로 두고 차액을 저축에서 조정해요.</p>
     </div>` : "";
   const emerTarget = (pl.fixedSum + pl.wants) * 3;
   return `${topbar("월급 배분과 예산", false)}${sampleFlag()}
@@ -1621,21 +1621,31 @@ document.addEventListener("click", async e => {
 let budgetTimer = null, incTimer = null, splitTimer = null;
 function setSplit(k, v, final){
   const sp = S.settings.split || (S.settings.split = { needs:50, wants:30, save:20 });
-  v = Math.max(0, Math.min(100, Math.round((Number(v) || 0) * 10000) / 10000));
+  v = Math.max(0, Math.min(100, Number(v) || 0));
   const other = k === "save" ? "wants" : "save", fixedK = ["needs","wants","save"].find(x => x !== k && x !== other);
-  sp[k] = Math.min(v, 100 - sp[fixedK]); sp[other] = Math.round((100 - sp[fixedK] - sp[k]) * 10000) / 10000;
+  sp[k] = Math.min(v, 100 - sp[fixedK]); sp[other] = Math.max(0, 100 - sp[fixedK] - sp[k]);
   const inc = S.settings.income || 0;
   // 화면 숫자만 바로 갱신 (입력 중 포커스 유지), 저장은 잠깐 뒤에
   ["needs","wants","save"].forEach(x => {
     document.querySelectorAll(`[data-split="${x}"]`).forEach(el => { if (el !== document.activeElement || final) el.value = el.type === "range" ? sp[x] : fp(sp[x]); });
-    document.querySelectorAll(`[data-splitamt="${x}"]`).forEach(el => { if (el !== document.activeElement || final) el.value = fmtInput(Math.round(inc * sp[x] / 100)); });
+    document.querySelectorAll(`[data-splitamt="${x}"]`).forEach(el => { if (el !== document.activeElement || final) el.value = fmtInput(Math.round(inc * sp[x] / 100)) || "0"; });
   });
   clearTimeout(splitTimer); splitTimer = setTimeout(() => { saveSettings(); if (final) render(); }, final ? 0 : 400);
 }
 // 실수령액: 입력하는 즉시 저장 (아이폰에서 칸을 벗어나지 않고 앱을 닫아도 남도록)
+// 직접 정하기: 실수령액이 바뀌어도 고정비·생활비 '금액'은 그대로, 남는 돈은 저축으로
+function applyIncome(v){
+  const st = S.settings, old = st.income || 0;
+  if (v === old) return;
+  if (st.preset === "custom" && st.split && old && v) {
+    const sp = st.split, needs = Math.min(v, old * sp.needs / 100), wants = Math.min(v - needs, old * sp.wants / 100);
+    sp.needs = needs / v * 100; sp.wants = wants / v * 100; sp.save = Math.max(0, 100 - sp.needs - sp.wants);
+  }
+  st.income = v;
+}
 function setIncome(v, final){
   const old = S.incBase !== undefined ? S.incBase : (S.settings.income || 0);
-  if (v !== (S.settings.income || 0)) { S.settings.income = v; saveSettings(); }
+  if (v !== (S.settings.income || 0)) { applyIncome(v); saveSettings(); }
   if (!final) return;
   render();
   // 이번 달 급여 기록이 예전 실수령액과 같다면 같이 바꿀지 물어봐요
@@ -1654,7 +1664,7 @@ document.addEventListener("input", e => {
   if (el.classList.contains("calc-in") && el.tagName === "INPUT" && el.type !== "checkbox") onCalcInput(false);
   if (el.dataset && el.dataset.split) { setSplit(el.dataset.split, el.value, false); return; }
   if (el.dataset && el.dataset.splitamt) { const inc = S.settings.income || 0; if (!inc) return; const v = fmtInput(el.value); if (v !== el.value) el.value = v; setSplit(el.dataset.splitamt, parseAmt(el.value) / inc * 100, false); return; }
-  if (el.id === "inc") { if (S.incBase === undefined) S.incBase = S.settings.income || 0; clearTimeout(incTimer); const v = parseAmt(el.value); incTimer = setTimeout(() => { S.settings.income = v; saveSettings(); }, 500); }
+  if (el.id === "inc") { if (S.incBase === undefined) S.incBase = S.settings.income || 0; clearTimeout(incTimer); const v = parseAmt(el.value); incTimer = setTimeout(() => { applyIncome(v); saveSettings(); }, 500); }
 });
 document.addEventListener("change", async e => {
   const el = e.target;
