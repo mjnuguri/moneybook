@@ -64,6 +64,26 @@ function payDate(job, ym) {
   return iso(d);
 }
 
+// 일급(근무 다음 날 지급, 쿠팡 CLS 등): 평일·금요일 근무 → 다음 날, 토·일 근무 → 다음 주 월요일
+function dailyPayDate(date) {
+  const d = new Date(date + "T00:00:00"), w = d.getDay();
+  d.setDate(d.getDate() + (w === 6 ? 2 : 1));
+  return iso(d);
+}
+// 근무 하루치 급여 (일급 지급용)
+function shiftPay(job, s, R = WRULES) {
+  const wage = Number(job.wage) || 0, five = !!job.five, c = shiftCalc(s, R);
+  const gross = Math.round(c.worked / 60 * wage + (five ? (c.night + c.dailyOT) / 60 * wage * R.premium : 0));
+  const ded = { incomeTax: 0, pension: 0, health: 0, ltc: 0, employment: 0, biz: 0 };
+  if (job.tax === "33") ded.biz = Math.floor(gross * R.biz / 10) * 10;
+  else if (job.tax === "daily" || job.tax === "ins") {
+    ded.employment = Math.floor(gross * R.employment / 10) * 10;
+    const it = Math.floor(Math.max(0, gross - 150000) * 0.06 * 0.45);
+    if (it >= 1000) ded.incomeTax = Math.floor((it + Math.floor(it * 0.1)) / 10) * 10;
+  }
+  const deductions = Object.values(ded).reduce((a, b) => a + b, 0);
+  return { date: s.date, payDate: dailyPayDate(s.date), minutes: c.worked, gross, ded, deductions, net: gross - deductions };
+}
 // 근무처 하나의 한 달 급여. shiftsAll: 모든 달의 근무(배열), noWeekly: {jobId|weekKey: true}
 function monthPay(job, ym, shiftsAll, noWeekly = {}, R = WRULES) {
   const wage = Number(job.wage) || 0, five = !!job.five;
@@ -79,7 +99,7 @@ function monthPay(job, ym, shiftsAll, noWeekly = {}, R = WRULES) {
     weeks[k].forEach(s => { const c = shiftCalc(s, R); wMin += c.worked; wDailyOT += c.dailyOT; });
     const excluded = !!noWeekly[job.id + "|" + k];
     // 일용직은 하루 단위 계약이라 보통 주휴수당이 없어요
-    const eligible = job.tax !== "daily" && wMin >= R.weeklyMinHours * 60 && !excluded;
+    const eligible = job.tax !== "daily" && !job.payDaily && wMin >= R.weeklyMinHours * 60 && !excluded;
     const weeklyPay = eligible ? Math.min(wMin, R.weeklyLimit) / R.weeklyLimit * 8 * wage : 0;
     const extraOT = Math.max(0, wMin - R.weeklyLimit - wDailyOT); // 하루 8시간 초과로 이미 잡힌 연장은 빼고
     return { key: k, end: weekEnd(k), minutes: wMin, eligible, excluded, weeklyPay, extraOT };
@@ -116,15 +136,23 @@ function monthPay(job, ym, shiftsAll, noWeekly = {}, R = WRULES) {
     const social = ded.pension + ded.health + ded.ltc + ded.employment;
     ded.incomeTax = Math.floor(approxIncomeTaxMonthly(gross, social) / 10) * 10;
   }
-  const deductions = Object.values(ded).reduce((a, b) => a + b, 0);
+  let deductions = Object.values(ded).reduce((a, b) => a + b, 0);
+  let gross2 = gross, pd = payDate(job, ym);
+  if (job.payDaily) { // 일급: 하루씩 계산한 합계와 맞춰요
+    const days = inMonth.map(s => shiftPay(job, s, R));
+    gross2 = days.reduce((a, x) => a + x.gross, 0);
+    Object.keys(ded).forEach(k => ded[k] = days.reduce((a, x) => a + x.ded[k], 0));
+    deductions = days.reduce((a, x) => a + x.deductions, 0);
+    pd = days.length ? days.map(x => x.payDate).sort().pop() : ym + "-01";
+  }
   return {
     job: job.id, ym, shifts: inMonth.length, minutes: worked, night, overtime: dailyOT + extraOT,
     base: Math.round(base), nightPay: Math.round(nightPay), otPay: Math.round(otPay), weeklyPay: Math.round(weeklyPay),
-    gross, ded, deductions, net: gross - deductions, insExempt, weeks: weekRows, payDate: payDate(job, ym),
+    gross: gross2, ded, deductions, net: gross2 - deductions, insExempt, weeks: weekRows, payDate: pd, payDaily: !!job.payDaily,
     belowMin: wage > 0 && wage < R.minWage,
   };
 }
 
-const api = { WRULES, toMin, fmtHM, weekKey, weekEnd, shiftCalc, monthPay, payDate, approxIncomeTaxMonthly };
+const api = { WRULES, toMin, fmtHM, weekKey, weekEnd, shiftCalc, monthPay, payDate, dailyPayDate, shiftPay, approxIncomeTaxMonthly };
 if (typeof module !== "undefined" && module.exports) module.exports = api; else root.MBWork = api;
 })(typeof window !== "undefined" ? window : globalThis);

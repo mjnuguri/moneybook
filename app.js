@@ -1360,14 +1360,16 @@ function viewWork(){
     const date = `${ym}-${pad(d)}`, list = shiftsOn(date);
     cells.push(`<button class="cal-cell ${date === t ? "today" : ""} ${list.length ? "has" : ""}" data-wkday="${date}"><span class="cal-d">${d}</span>${list.slice(0, 3).map(s => { const j = jobById(s.job); return j ? `<span class="cal-chip" style="--c:${j.color}"><span class="cf">${esc(j.name.slice(0, 5))}</span><span class="ca">${esc(j.name.slice(0, 2))}</span><small>${shortTime(s.start)}-${shortTime(s.end)}</small></span>` : ""; }).join("")}${list.length > 3 ? `<span class="cal-more">+${list.length - 3}</span>` : ""}</button>`);
   }
-  const unpaid = monthPays(ym).filter(x => x.p.net > 0 && x.p.payDate <= t && !w.paid[x.job.id + "|" + ym]);
+  const unpaid = monthPays(ym).filter(x => x.job.payDaily
+    ? allShifts().some(s => s.job === x.job.id && !w.paid[x.job.id + "|" + s.id] && MBWork.dailyPayDate(s.date) <= t)
+    : x.p.net > 0 && x.p.payDate <= t && !w.paid[x.job.id + "|" + ym]);
   return `${topbar("근무")}
   <section class="sheet hero work-hero">
     <div>
       <div class="label">${Number(ym.slice(5))}월 근무 예상 실수령</div>
       <div class="big num">${won(tot.net)}</div>
       <div class="note">총 ${hm(tot.min)} · 세전 ${won(tot.gross)}</div>
-      <div class="job-sum">${pays.length ? pays.map(({ job, p }) => `<div><span class="dot" style="background:${job.color}"></span><b>${esc(job.name)}</b><span class="num">${won(p.net)}</span><small>${hm(p.minutes)} · ${Number(p.payDate.slice(5, 7))}/${Number(p.payDate.slice(8))} 지급</small></div>`).join("") : `<div class="note">이 달에 등록한 근무가 없어요. 달력에서 날짜를 눌러 근무를 넣어 보세요.</div>`}</div>
+      <div class="job-sum">${pays.length ? pays.map(({ job, p }) => `<div><span class="dot" style="background:${job.color}"></span><b>${esc(job.name)}</b><span class="num">${won(p.net)}</span><small>${hm(p.minutes)} · ${p.payDaily ? "다음 날 지급" : `${Number(p.payDate.slice(5, 7))}/${Number(p.payDate.slice(8))} 지급`}</small></div>`).join("") : `<div class="note">이 달에 등록한 근무가 없어요. 달력에서 날짜를 눌러 근무를 넣어 보세요.</div>`}</div>
     </div>
   </section>
   ${unpaid.length ? `<div class="notice row" style="justify-content:space-between"><span>${unpaid.map(x => esc(x.job.name)).join(", ")} 급여일이 지났어요. 가계부 수입으로 넣을까요?</span><button class="btn sm" data-act="wkPayNow">수입으로 넣기</button></div>` : ""}
@@ -1378,7 +1380,7 @@ function viewWork(){
   </section>
   ${pays.map(({ job, p }) => workDetail(job, p)).join("")}
   <section class="sheet"><h2>근무처 <small><button class="btn sm" data-act="wkJobNew">+ 추가</button></small></h2>
-    ${w.jobs.map(j => `<button class="tool-row" data-wkjob="${esc(j.id)}"><span class="tool-n" style="background:${j.color};color:#fff">${esc(j.name.slice(0, 1))}</span><span class="tool-t"><b>${esc(j.name)}</b><span class="note">시급 ${won(j.wage)} · ${j.tax === "33" ? "3.3%" : j.tax === "daily" ? "일용직 0.9%" : j.tax === "ins" ? "4대보험" : "공제 없음"} · ${j.five ? "5인 이상" : "5인 미만"} · 매달 ${j.payday}일${Number(j.payOffset) ? "(다음 달)" : ""}</span></span><span class="tool-s">${shortTime(j.start)}–${shortTime(j.end)}</span><span class="chev">›</span></button>`).join("")}
+    ${w.jobs.map(j => `<button class="tool-row" data-wkjob="${esc(j.id)}"><span class="tool-n" style="background:${j.color};color:#fff">${esc(j.name.slice(0, 1))}</span><span class="tool-t"><b>${esc(j.name)}</b><span class="note">시급 ${won(j.wage)} · ${j.tax === "33" ? "3.3%" : j.tax === "daily" ? "일용직 0.9%" : j.tax === "ins" ? "4대보험" : "공제 없음"} · ${j.five ? "5인 이상" : "5인 미만"} · ${j.payDaily ? "다음 날 지급" : `매달 ${j.payday}일`}${Number(j.payOffset) ? "(다음 달)" : ""}</span></span><span class="tool-s">${shortTime(j.start)}–${shortTime(j.end)}</span><span class="chev">›</span></button>`).join("")}
   </section>
   <p class="note">기준: ${WR.year}년 최저임금 ${won(WR.minWage)}, 4대보험 근로자 부담(국민연금 4.75%·건강 3.595%·장기요양·고용 0.9%). 소득세는 추정치예요. 실제 급여명세서와 다를 수 있어요.</p>`;
 }
@@ -1396,7 +1398,7 @@ function workDetail(job, p){
     ${p.belowMin ? `<p class="notice" style="margin:8px 0">시급 ${won(job.wage)}은 ${WR.year}년 최저임금(${won(WR.minWage)})보다 낮아요.</p>` : ""}
     ${H.kv(rows)}
     ${p.weeks.length ? `<h3 class="calc-sub">주휴수당 (주별)</h3>${p.weeks.map(wk => `<label class="wk-week"><input type="checkbox" data-wkweek="${esc(job.id + "|" + wk.key)}" ${wk.excluded ? "" : "checked"}><span>${Number(wk.key.slice(5, 7))}/${Number(wk.key.slice(8))} 주 · ${hm(wk.minutes)}</span><b class="num">${wk.weeklyPay ? won(wk.weeklyPay) : wk.minutes < 900 ? "15시간 미만" : wk.excluded ? "결근 제외" : "0원"}</b></label>`).join("")}<p class="note" style="margin:6px 0 0">그 주에 정해진 날을 빠지면(결근) 주휴수당이 없어요. 체크를 끄면 빼고 계산해요.</p>` : ""}
-    <div class="kv-row" style="border:0;padding-top:14px"><span>실수령 예상 · ${Number(p.payDate.slice(5, 7))}월 ${Number(p.payDate.slice(8))}일 지급</span><b class="num" style="color:var(--accent);font-size:18px">${won(p.net)}</b></div>
+    <div class="kv-row" style="border:0;padding-top:14px"><span>실수령 예상 · ${p.payDaily ? "근무 다음 날마다 지급" : `${Number(p.payDate.slice(5, 7))}월 ${Number(p.payDate.slice(8))}일 지급`}</span><b class="num" style="color:var(--accent);font-size:18px">${won(p.net)}</b></div>
   </details>`;
 }
 
@@ -1427,7 +1429,7 @@ function renderWorkModal(){
       <div class="field"><label class="label" for="jb-wage">시급</label><div class="unit-in"><input id="jb-wage" class="num" inputmode="numeric" value="${fmtInput(j.wage)}"><span>원</span></div></div>
       <div class="field"><label class="label" for="jb-tax">세금</label><select id="jb-tax"><option value="33" ${j.tax === "33" ? "selected" : ""}>3.3% (프리랜서·알바 흔한 방식)</option><option value="daily" ${j.tax === "daily" ? "selected" : ""}>일용직 · 고용보험 0.9% (쿠팡 물류 등)</option><option value="ins" ${j.tax === "ins" ? "selected" : ""}>4대보험 + 소득세</option><option value="none" ${j.tax === "none" ? "selected" : ""}>공제 없음</option></select></div>
       <div class="field"><label class="label" for="jb-payday">월급날</label><div class="unit-in"><input id="jb-payday" inputmode="numeric" value="${j.payday}"><span>일</span></div></div>
-      <div class="field"><label class="label" for="jb-off">지급 시기</label><select id="jb-off"><option value="1" ${Number(j.payOffset) ? "selected" : ""}>다음 달에 지급</option><option value="0" ${Number(j.payOffset) ? "" : "selected"}>그달에 지급</option></select></div>
+      <div class="field"><label class="label" for="jb-off">지급 시기</label><select id="jb-off"><option value="1" ${!j.payDaily && Number(j.payOffset) ? "selected" : ""}>다음 달에 지급</option><option value="0" ${!j.payDaily && !Number(j.payOffset) ? "selected" : ""}>그달에 지급</option><option value="d" ${j.payDaily ? "selected" : ""}>근무 다음 날 지급 (일급 · 주말 근무는 월요일)</option></select></div>
       <div class="field"><label class="label" for="jb-start">기본 시작</label><input id="jb-start" type="time" value="${esc(j.start)}"></div>
       <div class="field"><label class="label" for="jb-end">기본 끝</label><input id="jb-end" type="time" value="${esc(j.end)}"></div>
       <div class="field"><label class="label" for="jb-brk">기본 휴게(분)</label><div class="unit-in"><input id="jb-brk" inputmode="numeric" value="${Number(j.brk) || 0}"><span>분</span></div></div>
@@ -1441,7 +1443,7 @@ function renderWorkModal(){
 function saveJob(){
   const w = work(), name = $("#jb-name").value.trim().slice(0, 20);
   if (!name) { toast("근무처 이름을 입력해 주세요"); return; }
-  const data = { name, wage: parseAmt($("#jb-wage").value) || WR.minWage, tax: $("#jb-tax").value, payday: Math.min(31, Math.max(1, parseAmt($("#jb-payday").value) || 10)), payOffset: Number($("#jb-off").value), start: $("#jb-start").value || "09:00", end: $("#jb-end").value || "18:00", brk: parseAmt($("#jb-brk").value), color: $("#jb-color").value, five: $("#jb-five").checked };
+  const data = { name, wage: parseAmt($("#jb-wage").value) || WR.minWage, tax: $("#jb-tax").value, payday: Math.min(31, Math.max(1, parseAmt($("#jb-payday").value) || 10)), payOffset: $("#jb-off").value === "d" ? 0 : Number($("#jb-off").value), payDaily: $("#jb-off").value === "d", start: $("#jb-start").value || "09:00", end: $("#jb-end").value || "18:00", brk: parseAmt($("#jb-brk").value), color: $("#jb-color").value, five: $("#jb-five").checked };
   if (WK.job === "new") w.jobs.push({ id: "job_" + uid().slice(0, 8), created: today(), ...data });
   else Object.assign(jobById(WK.job), data);
   WK.modal = null; renderWorkModal(); render(); saveSettings();
@@ -1452,7 +1454,16 @@ function syncWorkPay(manual){
   if (!S.settings || !S.settings.work) return 0;
   const w = work(), t = today(), recs = [];
   const months = Object.keys(w.shifts);
-  for (const job of w.jobs) for (const ym of months) {
+  // 일급: 근무 하루마다 다음 날(주말 근무는 월요일) 수입으로
+  for (const job of w.jobs.filter(j => j.payDaily)) for (const s of allShifts().filter(x => x.job === job.id)) {
+    const key = job.id + "|" + s.id; if (w.paid[key]) continue;
+    const sp = MBWork.shiftPay(job, s);
+    if (sp.net <= 0 || sp.payDate > t) continue;
+    if (!manual && (!job.created || sp.payDate < job.created)) continue;
+    recs.push({ id: uid(), ts: Date.now(), type: "in", cat: "salary", amt: sp.net, d: sp.payDate, memo: `${job.name} ${Number(s.date.slice(5, 7))}/${Number(s.date.slice(8))} 일급`, method: "계좌이체", sample: false, deleted: false });
+    w.paid[key] = true;
+  }
+  for (const job of w.jobs.filter(j => !j.payDaily)) for (const ym of months) {
     const key = job.id + "|" + ym; if (w.paid[key]) continue;
     const p = MBWork.monthPay(job, ym, allShifts(), w.noWeekly);
     if (p.net <= 0 || p.payDate > t) continue;
