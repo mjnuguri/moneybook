@@ -43,7 +43,7 @@ const DEFAULT_CATS = [
   {id:"inv",  name:"투자", group:"save", budget:0},
   {id:"emer", name:"비상금", group:"save", budget:0},
 ];
-const INCOME_CATS = [{id:"salary",name:"월급"},{id:"side",name:"부수입"},{id:"bonus",name:"상여·환급"},{id:"inc_etc",name:"기타 수입"}];
+const INCOME_CATS = [{id:"salary",name:"월급"},{id:"allow",name:"용돈"},{id:"grant",name:"지원금·장학금"},{id:"side",name:"부수입"},{id:"interest",name:"이자·배당"},{id:"resale",name:"중고 판매"},{id:"bonus",name:"상여·환급"},{id:"inc_etc",name:"기타 수입"}];
 const OTHER_METHODS = ["현금","계좌이체"];
 const GROUP_LABEL = {fixed:"고정비", living:"생활비", save:"저축"};
 const DEFAULT_CARDS = [{id:"card1",name:"체크카드",kind:"체크",limit:0},{id:"card2",name:"신용카드",kind:"신용",limit:0}];
@@ -210,6 +210,16 @@ function followWants(oldWants){
   if (!sum || Math.round(now) === Math.round(oldWants)) return;
   if (S.settings.catsSynced !== false && Math.abs(sum - oldWants) < 1000) { syncCats(now); toast(`카테고리 예산도 생활비 ${won(now)}에 맞췄어요`); }
 }
+// 매달 들어오는 수입 (S.settings.incomes): 있으면 월 실수령액 = 합계
+const incomes = () => S.settings.incomes || [];
+const incomeSum = () => incomes().reduce((a, x) => a + (x.amount || 0), 0);
+function syncIncomeFromList(){ if (incomes().length) applyIncome(incomeSum()); }
+function incomePending(ym = S.month){
+  const now = new Date(), cur = ym === ymKey(now), [y, m] = ym.split("-").map(Number), last = new Date(y, m, 0).getDate();
+  const done = new Set(monthTx(ym).filter(x => x.fixedId).map(x => x.fixedId));
+  if (ym > ymKey(now)) return [];
+  return incomes().filter(x => !done.has(x.id) && (!cur || Math.min(x.day, last) <= now.getDate()));
+}
 function livingBudget(){
   const sum = S.settings.cats.filter(c=>c.group==="living").reduce((a,c)=>a+(c.budget||0),0);
   return sum || plan().wants;
@@ -295,6 +305,7 @@ function viewHome(){
     ${(S.settings.work && S.settings.work.jobs && S.settings.work.jobs.length) ? (() => { const ps = monthPays(S.month); const net = ps.reduce((a, x) => a + x.p.net, 0), min = ps.reduce((a, x) => a + x.p.minutes, 0); return `<button class="ai-entry" data-nav="work"><span class="ai-orb sm" style="background:linear-gradient(140deg,var(--in),#0B7A60)">⏱</span><span><b>이번 달 근무 예상 실수령 ${won(net)}</b><span class="note">${hm(min)} · 근무처 ${ps.filter(x => x.p.minutes).length}곳</span></span><span class="chev">›</span></button>`; })() : ""}
     ${assetHomeCard()}
     ${sb && D.user ? `<button class="ai-entry" data-nav="ai"><span class="ai-orb sm">✦</span><span><b>AI 비서에게 물어보기</b><span class="note">"이번 달 돈 어디서 샜어?" · 월간 리포트</span></span><span class="chev">›</span></button>` : ""}
+    ${incomePending().length ? `<div class="notice row" style="justify-content:space-between"><span>이번 달 수입 ${incomePending().length}건(${won(incomePending().reduce((a,x)=>a+x.amount,0))})이 아직 기록되지 않았어요.</span><button class="btn sm" data-act="applyIncome">한 번에 기록</button></div>`:""}
     ${fixedPending.length ? `<div class="notice row" style="justify-content:space-between"><span>이번 달 고정비 ${fixedPending.length}건(${won(fixedPending.reduce((a,f)=>a+f.amount,0))})이 아직 기록되지 않았어요.</span><button class="btn sm" data-act="applyFixed">한 번에 기록</button></div>`:""}
     <div class="grid g2">
       <section class="sheet"><h2>카테고리별 예산 <small><button class="btn sm" data-nav="plan">예산 조정</button></small></h2>
@@ -418,7 +429,7 @@ function viewPlan(){
     <section class="sheet">
       <h2>월급 배분 비서 <small>실수령액을 넣으면 자동으로 나눠요</small></h2>
       <div class="grid g2" style="align-items:end">
-        <div class="field"><label class="label" for="inc">월 실수령액</label><input id="inc" class="num" inputmode="numeric" value="${fmtInput(st.income)}"></div>
+        <div class="field"><label class="label" for="inc">월 실수령액${incomes().length ? ` <span class="note">· 수입 구성 합계</span>` : ""}</label><input id="inc" class="num" inputmode="numeric" value="${fmtInput(st.income)}"${incomes().length ? ` readonly title="아래 '매달 들어오는 수입'에서 바꿔요"` : ""}></div>
         <div class="field"><span class="label">배분 방식</span><div class="chips">${presets}</div></div>
       </div>
       ${splitEd}
@@ -433,6 +444,21 @@ function viewPlan(){
       ${catSum() && Math.abs(catSum() - pl.wants) >= 1000 ? `<p class="notice" style="margin:12px 0 0">카테고리별 예산 합계가 <b>${won(catSum())}</b>라서, 홈의 '남은 생활비'는 이 금액 기준이에요. 월급 배분의 생활비 ${won(pl.wants)}에 맞추려면 아래 버튼을 누르세요.</p>` : ""}
       <div class="row" style="margin-top:12px"><button class="btn primary" data-act="autoBudget">${catSum() ? `카테고리 예산을 생활비 ${won(pl.wants)}에 맞추기` : `생활비 ${won(pl.wants)}를 카테고리에 자동 배분`}</button></div>
       <p class="note" style="margin:8px 0 0">일반적인 예산 비율을 계산해 주는 도구예요. 금융 상품 추천이나 투자 조언은 아니에요.</p>
+    </section>
+
+    <section class="sheet" id="incomes">
+      <h2>매달 들어오는 수입 <small>합계 <b class="num c-in">${won(incomeSum())}</b>${incomes().length ? " · 월 실수령액에 자동 반영" : ""}</small></h2>
+      <div class="tablewrap"><table><thead><tr><th>항목</th><th>종류</th><th class="n">입금일</th><th class="n">금액</th><th></th></tr></thead><tbody>
+      ${incomes().map(x=>`<tr><td>${esc(x.name)}</td><td>${esc((INCOME_CATS.find(c=>c.id===x.cat)||INCOME_CATS[7]).name)}</td><td class="n num">${x.day}일</td><td class="n num c-in">${won(x.amount)}</td><td class="n"><button class="btn sm danger" data-act="delIncome" data-id="${esc(x.id)}">삭제</button></td></tr>`).join("") || `<tr><td colspan="5" class="note">월급, 용돈, 지원금처럼 매달 들어오는 돈을 나눠 적으면 월 실수령액이 합계로 계산돼요.</td></tr>`}
+      </tbody></table></div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr));margin-top:12px;align-items:end">
+        <div class="field"><label class="label" for="ic-name">항목</label><input id="ic-name" placeholder="예: 부모님 용돈"></div>
+        <div class="field"><label class="label" for="ic-cat">종류</label><select id="ic-cat">${INCOME_CATS.map(c=>`<option value="${c.id}">${c.name}</option>`).join("")}</select></div>
+        <div class="field"><label class="label" for="ic-day">입금일</label><input id="ic-day" inputmode="numeric" placeholder="25"></div>
+        <div class="field"><label class="label" for="ic-amt">금액</label><input id="ic-amt" class="num" inputmode="numeric" placeholder="300,000"></div>
+        <button class="btn" data-act="addIncome">추가</button>
+      </div>
+      ${!incomes().length && st.income ? `<p class="note" style="margin:10px 0 0">처음 추가하면 지금 적힌 실수령액 ${won(st.income)} 대신 목록 합계를 써요. 월급도 함께 적어 주세요.</p>` : ""}
     </section>
 
     <section class="sheet">
@@ -517,6 +543,14 @@ function viewReport(){
       </section>
     </div>
     ${cardSection(true)}
+    ${(() => { const ins = S.monthDoc.tx.filter(x => x.type === "in"), tot = ins.reduce((a,x)=>a+x.amt,0); if (!tot) return "";
+      const by = {}; ins.forEach(x => by[x.cat] = (by[x.cat]||0) + x.amt);
+      const rows = Object.entries(by).sort((a,b)=>b[1]-a[1]);
+      const COL = ["var(--in)","var(--accent)","var(--save)","var(--warn)","var(--out)","var(--muted)"];
+      return `<section class="sheet"><h2>어디서 들어왔을까 <small>이번 달 수입 <b class="num c-in">${won(tot)}</b></small></h2>
+        <div class="stack" aria-hidden="true" style="margin:4px 0 12px">${rows.map(([c,v],i)=>`<i style="width:${v/tot*100}%;background:${COL[i%6]}"></i>`).join("")}</div>
+        ${rows.map(([c,v],i)=>`<div class="kv-row"><span><i class="dot" style="background:${COL[i%6]}"></i>${esc((INCOME_CATS.find(k=>k.id===c)||{name:"기타 수입"}).name)}</span><span class="num">${won(v)} <span class="note">${Math.round(v/tot*100)}%</span></span></div>`).join("")}
+      </section>`; })()}
     <section class="sheet"><h2>날짜별 생활비 <small>평균의 1.5배를 넘은 날은 빨간색</small></h2>
       <div class="tablewrap"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:420px;height:auto" role="img" aria-label="날짜별 생활비 막대 그래프">${bars}</svg></div>
     </section>
@@ -957,6 +991,7 @@ function buildContext(focus){
   if (focus) { const def = CALCS.find(c => c.key === focus); if (def && def.fields) { const { fields, v } = calcValues(def); fields.forEach(f => inputs[f.label] = v[f.id]); } }
   const ctx = {
     오늘: today(), 월실수령액: st.income, 월급날: st.payday,
+    수입구성: (st.incomes || []).map(x => ({ 이름: x.name, 종류: (INCOME_CATS.find(c => c.id === x.cat) || {}).name, 금액: x.amount, 입금일: x.day })),
     자산: (st.assets || []).map(a => ({ 이름: a.name, 종류: asKind(a.kind)[1], 역할: asRole(a.role)[1], 잔액: a.bal, 연금리: a.rate, 매달: a.monthly, 만기: a.maturity })),
     배분방식: `${p.p.name} (고정비 ${fp(p.p.needs)}% · 생활비 ${fp(p.p.wants)}% · 저축 ${fp(p.p.save)}%)`,
     배분금액: { 고정비: Math.round(p.needs), 생활비: Math.round(p.wants), 저축: Math.round(p.save) },
@@ -1562,6 +1597,21 @@ document.addEventListener("click", async e => {
       const pend = S.settings.fixed.filter(f => !S.monthDoc.tx.some(x => x.fixedId === f.id));
       putTx(pend.map(f => ({ id:uid(), ts:Date.now(), type:"out", cat:f.cat, amt:f.amount, d:`${y}-${m}-${pad(Math.min(f.day,last))}`, memo:f.name, method: f.src === "pool" ? POOL : "계좌이체", fixedId:f.id, sample:false, deleted:false })));
       toast(`고정비 ${pend.length}건을 기록했어요`); break;
+    }
+    case "addIncome": {
+      const name = $("#ic-name").value.trim().slice(0,40), amount = parseAmt($("#ic-amt").value), day = Math.min(31, Math.max(1, parseAmt($("#ic-day").value) || 1));
+      if (!name || !amount) { toast("항목 이름과 금액을 입력해 주세요"); return; }
+      (S.settings.incomes = incomes()).push({ id:"inc_"+uid(), name, amount, day, cat: $("#ic-cat").value });
+      syncIncomeFromList(); render(); toast(`월 실수령액이 ${won(incomeSum())}으로 맞춰졌어요`); await saveSettings(); break;
+    }
+    case "delIncome": {
+      const x = incomes().find(i => i.id === d.id); if (!x || !confirm(`'${x.name}'을 수입 목록에서 지울까요?\n이미 기록된 내역은 그대로 남아요.`)) break;
+      S.settings.incomes = incomes().filter(i => i.id !== d.id); syncIncomeFromList(); render(); await saveSettings(); break;
+    }
+    case "applyIncome": {
+      const [y,m] = S.month.split("-"), last = new Date(+y, +m, 0).getDate(), pend = incomePending();
+      putTx(pend.map(x => ({ id:uid(), ts:Date.now(), type:"in", cat:x.cat, amt:x.amount, d:`${y}-${m}-${pad(Math.min(x.day,last))}`, memo:x.name, method:"계좌이체", fixedId:x.id, sample:false, deleted:false })));
+      toast(`수입 ${pend.length}건을 기록했어요`); break;
     }
     case "addFixed": {
       const name = $("#fx-name").value.trim().slice(0,40), amount = parseAmt($("#fx-amt").value), day = Math.min(31, Math.max(1, parseAmt($("#fx-day").value) || 1));
