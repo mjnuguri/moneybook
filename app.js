@@ -1806,6 +1806,14 @@ function viewAuth(){
   </div></div>`;
 }
 let renderPending = false;
+// 버튼을 누르는 중(손가락·마우스가 눌린 상태)에는 화면을 다시 그리지 않아요.
+// 다시 그리면 누르던 버튼이 새 버튼으로 바뀌어서 클릭이 씹혀요(동기화 직후 '추가'·'저장'이 안 눌리던 원인).
+const PTR = { down: false, pending: false };
+document.addEventListener("pointerdown", () => { PTR.down = true; PTR.t = Date.now(); }, true);
+const ptrUp = () => { if (!PTR.down) return; PTR.down = false; if (PTR.pending) { PTR.pending = false; setTimeout(render, 0); } };
+document.addEventListener("pointerup", ptrUp, true);
+document.addEventListener("pointercancel", ptrUp, true);
+window.addEventListener("blur", ptrUp);
 function softRender(){ // remote updates: don't yank focus from a field being typed in
   const a = document.activeElement;
   if (a && a.closest && a.closest("#main") && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) { renderPending = true; return; }
@@ -1813,6 +1821,7 @@ function softRender(){ // remote updates: don't yank focus from a field being ty
 }
 document.addEventListener("focusout", () => { if (renderPending) setTimeout(() => { const a = document.activeElement; if (!(a && a.closest && a.closest("#main") && /^(INPUT|SELECT)$/.test(a.tagName))) { renderPending = false; render(); } }, 0); });
 function render(){
+  if (PTR.down && Date.now() - PTR.t < 3000) { PTR.pending = true; return; } // 3초 넘게 눌린 채면(놓침) 그냥 그려요
   const needAuth = sb && !D.user && D.mode !== "local";
   $(".app").hidden = !!needAuth;
   $("#authRoot").innerHTML = needAuth && S.loaded ? viewAuth() : "";
