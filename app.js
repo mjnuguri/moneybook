@@ -206,16 +206,17 @@ const ICONS = {
   work:'<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M12 13.5v3l2 1"/>',
   ai:'<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
   tools:'<rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 7h8M8 11.5h2M12 11.5h0M16 11.5h0M8 15.5h2M12 15.5h0M16 15.5v2"/>',
+  asset:'<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M16 14.5h2"/><path d="M6 6l9-3 1.5 3"/>',
   report:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
-const NAV = [["home","홈"],["book","내역"],["work","근무"],["plan","예산"],["ai","AI 비서"],["tools","플랜"],["report","리포트"]];
+const NAV = [["home","홈"],["book","내역"],["work","근무"],["plan","예산"],["asset","자산"],["ai","AI 비서"],["tools","플랜"],["report","리포트"]];
 const TABS = ["home","book","work","ai","tools"];
 const svgI = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
 function renderNav(){
   const items = NAV.map(([k,l]) => `<button class="navbtn" data-nav="${k}" aria-current="${S.view===k || (k==="tools" && S.view==="goal") || (k==="book" && S.view==="import")}">${svgI(k)}<span>${l}</span></button>`).join("");
   $("#rail").innerHTML = `<div class="brand"><i></i>Money📖</div>${items}<button class="navbtn" data-nav="settings" aria-current="${S.view==="settings"}">${svgI("gear")}<span>설정</span></button><div class="sync syncline"></div><button class="btn primary add" data-act="add">+ 기록하기</button>`;
-  $("#tabbar").innerHTML = NAV.filter(([k]) => TABS.includes(k)).map(([k,l]) => `<button class="navbtn" data-nav="${k}" aria-current="${S.view===k || (k==="tools" && ["goal","plan","report"].includes(S.view)) || (k==="book" && S.view==="import")}">${svgI(k)}<span>${l}</span></button>`).join("");
+  $("#tabbar").innerHTML = NAV.filter(([k]) => TABS.includes(k)).map(([k,l]) => `<button class="navbtn" data-nav="${k}" aria-current="${S.view===k || (k==="tools" && ["goal","plan","report","asset"].includes(S.view)) || (k==="book" && S.view==="import")}">${svgI(k)}<span>${l}</span></button>`).join("");
 }
 
 // ---------- views ----------
@@ -268,6 +269,7 @@ function viewHome(){
     ${budgetAlertCard(t)}
     ${fixedCard()}
     ${(S.settings.work && S.settings.work.jobs && S.settings.work.jobs.length) ? (() => { const ps = monthPays(S.month); const net = ps.reduce((a, x) => a + x.p.net, 0), min = ps.reduce((a, x) => a + x.p.minutes, 0); return `<button class="ai-entry" data-nav="work"><span class="ai-orb sm" style="background:linear-gradient(140deg,var(--in),#0B7A60)">⏱</span><span><b>이번 달 근무 예상 실수령 ${won(net)}</b><span class="note">${hm(min)} · 근무처 ${ps.filter(x => x.p.minutes).length}곳</span></span><span class="chev">›</span></button>`; })() : ""}
+    ${assetHomeCard()}
     ${sb && D.user ? `<button class="ai-entry" data-nav="ai"><span class="ai-orb sm">✦</span><span><b>AI 비서에게 물어보기</b><span class="note">"이번 달 돈 어디서 샜어?" · 월간 리포트</span></span><span class="chev">›</span></button>` : ""}
     ${fixedPending.length ? `<div class="notice row" style="justify-content:space-between"><span>이번 달 고정비 ${fixedPending.length}건(${won(fixedPending.reduce((a,f)=>a+f.amount,0))})이 아직 기록되지 않았어요.</span><button class="btn sm" data-act="applyFixed">한 번에 기록</button></div>`:""}
     <div class="grid g2">
@@ -568,6 +570,7 @@ const CALCS = [
   { key:"month", group:"flow", title:"이번 달 예산", desc:"카테고리별 남은 돈", link:"home",
     status: () => { const t = totals(monthTx(ymKey(new Date()))); return `생활비 ${man(livingBudget() - (t.living || 0))}원 남음`; } },
   { key:"report", group:"flow", title:"월간 리포트", desc:"어디에 썼는지 그래프로", link:"report", status: () => "차트·지난 달 비교" },
+  { key:"assets", group:"flow", title:"내 자산·적금", desc:"통장·예금·적금 잔액과 만기, 목돈 정리", link:"asset", status: () => { const L = S.settings.assets || []; return L.length ? `${man(L.reduce((a, x) => a + (x.bal || 0), 0))}원` : "계좌 등록"; } },
   { key:"workpay", group:"flow", title:"근무·급여", desc:"여러 근무처 스케줄과 실수령", link:"work", status: () => { const ps = (S.settings.work && S.settings.work.jobs || []).length ? monthPays(S.month) : []; return ps.length ? `이번 달 ${man(ps.reduce((a, x) => a + x.p.net, 0))}원` : "근무처 등록"; } },
   { key:"recurring", group:"flow", title:"정기지출", desc:"매달 빠지는 돈과 구독 점검",
     status: () => `월 ${man(S.settings.fixed.reduce((a, f) => a + f.amount, 0))}원 · ${S.settings.fixed.length}건`,
@@ -919,6 +922,7 @@ function buildContext(focus){
   if (focus) { const def = CALCS.find(c => c.key === focus); if (def && def.fields) { const { fields, v } = calcValues(def); fields.forEach(f => inputs[f.label] = v[f.id]); } }
   const ctx = {
     오늘: today(), 월실수령액: st.income, 월급날: st.payday,
+    자산: (st.assets || []).map(a => ({ 이름: a.name, 종류: asKind(a.kind)[1], 역할: asRole(a.role)[1], 잔액: a.bal, 연금리: a.rate, 매달: a.monthly, 만기: a.maturity })),
     배분방식: `${p.p.name} (고정비 ${p.p.needs}% · 생활비 ${p.p.wants}% · 저축 ${p.p.save}%)`,
     배분금액: { 고정비: Math.round(p.needs), 생활비: Math.round(p.wants), 저축: Math.round(p.save) },
     생활비예산: Object.fromEntries(st.cats.filter(c => c.group === "living" && c.budget).map(c => [c.name, c.budget])),
@@ -1686,7 +1690,7 @@ function render(){
   $("#fab").hidden = !S.settings || !S.loaded || (S.view === "tools" && !!S.calc) || S.view === "ai" || S.view === "import" || S.view === "work";
   if (!S.loaded) { $("#main").innerHTML = `<div class="empty"><strong>장부를 여는 중…</strong></div>`; return; }
   if (!S.settings) { $("#main").innerHTML = viewOnboard(); document.querySelectorAll(".rail .navbtn,.tabbar .navbtn,.rail .add").forEach(n=>n.disabled=true); paintStatus(); return; }
-  const V = { home:viewHome, book:viewBook, plan:viewPlan, goal:viewGoal, tools:viewTools, ai:viewAI, import:viewImport, work:viewWork, report:viewReport, settings:viewSettings };
+  const V = { home:viewHome, book:viewBook, plan:viewPlan, goal:viewGoal, asset:viewAsset, tools:viewTools, ai:viewAI, import:viewImport, work:viewWork, report:viewReport, settings:viewSettings };
   $("#main").innerHTML = (V[S.view] || viewHome)();
   document.documentElement.style.setProperty("--gear", matchMedia("(max-width:860px)").matches ? "inline-block" : "none");
   paintStatus();
@@ -1718,5 +1722,170 @@ function boot(){
     }).catch(() => {});
   }
 }
+// ---------- 자산 ----------
+// 자산(계좌) — 통장·예금·적금·청약·투자 계좌의 잔액과 만기를 한곳에서 봐요.
+// 데이터는 S.settings.assets 에 저장돼 아이폰·Mac이 같이 맞춰져요.
+const AS_KINDS = [
+  ["bank", "입출금통장", "🏦"], ["parking", "파킹통장·CMA", "🅿️"], ["deposit", "예금", "🔒"], ["install", "적금", "🌱"],
+  ["sub", "청약", "🏠"], ["invest", "ISA·투자", "📈"], ["pension", "연금", "🧓"], ["etc", "기타", "💼"],
+];
+const AS_ROLES = [
+  ["emergency", "비상금", "언제든 꺼낼 수 있어야 하는 돈", "var(--warn)"],
+  ["living", "생활비", "이번 달에 쓸 돈", "var(--accent)"],
+  ["short", "단기 목표", "1~3년 안에 쓸 돈 (여행·이사·차)", "var(--in)"],
+  ["long", "장기 자금", "3년 이상 묵힐 돈 (집·노후)", "var(--save)"],
+];
+const AS_TAX = 0.154; // 이자소득세 15.4% (일반과세 기준)
+const asKind = k => AS_KINDS.find(x => x[0] === k) || AS_KINDS[7];
+const asRole = k => AS_ROLES.find(x => x[0] === k) || AS_ROLES[1];
+const assets = () => (S.settings.assets = S.settings.assets || []);
+let AS = { edit: null }; // null | "new" | id
+
+const monthsBetween = (a, b) => { if (!a || !b) return 0; const [y1, m1, d1] = a.split("-").map(Number), [y2, m2, d2] = b.split("-").map(Number); return Math.max(0, (y2 - y1) * 12 + (m2 - m1) - (d2 < d1 ? 1 : 0)); };
+const daysTo = d => d ? Math.round((new Date(d + "T00:00:00") - new Date(today() + "T00:00:00")) / 864e5) : null;
+
+// 만기 예상(세후). 적금은 매달 같은 돈을 넣는 단리, 예금은 단리 기준의 대략치예요.
+function asMaturity(a){
+  const r = (a.rate || 0) / 100;
+  if (a.kind === "install" && a.monthly && a.start && a.maturity) {
+    const n = monthsBetween(a.start, a.maturity); if (!n) return null;
+    const principal = a.monthly * n, interest = a.monthly * r * n * (n + 1) / 2 / 12;
+    return { principal, interest: interest * (1 - AS_TAX), total: principal + interest * (1 - AS_TAX), n };
+  }
+  if (a.kind === "deposit" && a.bal && a.maturity) {
+    const n = monthsBetween(a.start || today(), a.maturity) || 12, interest = a.bal * r * n / 12;
+    return { principal: a.bal, interest: interest * (1 - AS_TAX), total: a.bal + interest * (1 - AS_TAX), n };
+  }
+  return null;
+}
+
+function asSummary(){
+  const L = assets(), total = L.reduce((s, a) => s + (a.bal || 0), 0);
+  const byRole = Object.fromEntries(AS_ROLES.map(([k]) => [k, 0])); L.forEach(a => byRole[a.role || "living"] += a.bal || 0);
+  const pl = plan(), monthNeed = pl.fixedSum + pl.wants, emerTarget = monthNeed * 3;
+  const hist = S.settings.assetHist || {}, [y, m] = ymKey(new Date()).split("-").map(Number);
+  const prevKey = ymKey(new Date(y, m - 2, 1)), prev = hist[prevKey];
+  const soon = L.filter(a => a.maturity && daysTo(a.maturity) >= 0).sort((a, b) => a.maturity.localeCompare(b.maturity));
+  const monthlyIn = L.reduce((s, a) => s + (a.monthly || 0), 0);
+  return { L, total, byRole, monthNeed, emerTarget, prev, soon, monthlyIn };
+}
+
+function asCheck(sm){
+  const out = [], { L, byRole, monthNeed, emerTarget } = sm;
+  const emer = byRole.emergency, months = monthNeed ? emer / monthNeed : 0;
+  out.push(emerTarget && emer >= emerTarget
+    ? ["ok", "비상금 3개월치 확보", `비상금 ${won(emer)} · 약 ${months.toFixed(1)}개월치를 버틸 수 있어요. 6개월치(약 ${man(Math.round(monthNeed * 6 / 1e5) * 1e5)}원)까지 늘리면 더 든든해요.`]
+    : ["todo", "비상금 3개월치 먼저 채우기", monthNeed ? `목표 ${won(emerTarget)} 중 ${won(emer)} (${pct(emerTarget ? emer / emerTarget : 0)}). 한 달 필요한 돈(고정비+생활비) 약 ${man(Math.round(monthNeed / 1e4) * 1e4)}원 × 3개월 기준이에요.` : "예산에서 실수령액과 고정비를 넣으면 목표 금액을 계산해요."]);
+  const lockedEmer = L.filter(a => a.role === "emergency" && ["deposit", "install", "invest", "pension", "sub"].includes(a.kind));
+  if (lockedEmer.length) out.push(["warn", "비상금은 바로 꺼낼 수 있는 곳에", `${lockedEmer.map(a => a.name).join(", ")}: 중도 해지하면 이자를 손해 보거나 값이 흔들릴 수 있어요. 비상금은 보통 파킹통장·CMA처럼 언제든 빼는 곳에 둬요.`]);
+  else if (emer) out.push(["ok", "비상금은 바로 꺼낼 수 있는 곳에", "비상금이 입출금·파킹 계좌에 있어서 급할 때 바로 쓸 수 있어요."]);
+  const idle = L.filter(a => a.kind === "bank").reduce((s, a) => s + (a.bal || 0), 0) - monthNeed;
+  if (monthNeed && idle > 500000) out.push(["warn", "입출금통장에 머무는 돈", `한 달 쓸 돈보다 약 ${man(Math.round(idle / 1e5) * 1e5)}원이 더 있어요. 이자가 거의 없는 통장이라면 파킹통장·예금으로 옮기는 걸 생각해 볼 만해요.`]);
+  const riskyShort = L.filter(a => a.role === "short" && a.kind === "invest");
+  if (riskyShort.length) out.push(["warn", "1~3년 안에 쓸 돈은 원금 지키기", `${riskyShort.map(a => a.name).join(", ")}: 쓸 때 값이 떨어져 있을 수 있어요. 쓸 날이 정해진 돈은 보통 예금·적금처럼 원금이 지켜지는 곳에 둬요.`]);
+  const due = sm.soon.filter(a => daysTo(a.maturity) <= 30);
+  if (due.length) out.push(["todo", "만기 후 어디에 둘지 미리 정하기", due.map(a => `${a.name} ${dLabel(a.maturity)}`).join(" · ") + ". 만기된 돈이 입출금통장에서 놀지 않도록 다음 계획을 정해 두세요."]);
+  if (byRole.long && !L.some(a => ["invest", "pension"].includes(a.kind))) out.push(["info", "장기 자금은 세금 혜택 계좌도 알아보기", "3년 이상 묵힐 돈이라면 ISA·연금저축처럼 세금 혜택이 있는 계좌가 있어요. 조건과 위험은 금융회사에서 꼭 확인하세요."]);
+  if (!L.length) out.unshift(["info", "계좌부터 등록하기", "통장·적금·예금을 하나씩 등록하면 아래 점검이 자동으로 채워져요."]);
+  return out;
+}
+const dLabel = d => { const n = daysTo(d); return n === 0 ? "오늘 만기" : n > 0 ? `D-${n}` : "만기 지남"; };
+
+function asRow(a){
+  const [, kn, ic] = asKind(a.kind), [, rn, , rc] = asRole(a.role), mt = asMaturity(a);
+  const meta = [a.bank, a.rate ? `연 ${a.rate}%` : "", a.monthly ? `매달 ${man(a.monthly)}원` : "", a.maturity ? `만기 ${a.maturity.slice(2).replace(/-/g, ".")} (${dLabel(a.maturity)})` : ""].filter(Boolean).join(" · ");
+  return `<div class="as-row">
+    <span class="as-ic">${ic}</span>
+    <span class="as-t"><b>${esc(a.name)}</b> <span class="as-role" style="--c:${rc}">${rn}</span><span class="note">${esc(kn)}${meta ? " · " + esc(meta) : ""}</span>
+      ${mt ? `<span class="note">만기 예상 <b class="num">${won(mt.total)}</b> (세후 이자 ${won(mt.interest)})</span>` : ""}</span>
+    <span class="as-r"><b class="num">${won(a.bal || 0)}</b>
+      <span class="row" style="gap:4px;justify-content:flex-end"><input class="btn sm num as-bal" inputmode="numeric" data-asbal="${esc(a.id)}" placeholder="새 잔액" aria-label="${esc(a.name)} 새 잔액"><button class="btn sm" data-as="edit" data-id="${esc(a.id)}">수정</button></span></span>
+  </div>`;
+}
+
+function asForm(){
+  const a = AS.edit === "new" ? { kind: "parking", role: "emergency" } : assets().find(x => x.id === AS.edit) || {};
+  const opt = (L, v) => L.map(x => `<option value="${x[0]}" ${x[0] === v ? "selected" : ""}>${x[1]}</option>`).join("");
+  return `<section class="sheet" id="as-form"><h2>${AS.edit === "new" ? "계좌 추가" : "계좌 수정"}</h2>
+    <div class="grid g2">
+      <div class="field"><label class="label" for="as-kind">종류</label><select id="as-kind">${opt(AS_KINDS, a.kind)}</select></div>
+      <div class="field"><label class="label" for="as-role">이 돈의 역할</label><select id="as-role">${opt(AS_ROLES, a.role)}</select></div>
+      <div class="field"><label class="label" for="as-name">이름</label><input id="as-name" maxlength="30" placeholder="예: 비상금 파킹통장" value="${esc(a.name || "")}"></div>
+      <div class="field"><label class="label" for="as-bank">은행·증권사</label><input id="as-bank" maxlength="20" placeholder="예: 우리은행" value="${esc(a.bank || "")}"></div>
+      <div class="field"><label class="label" for="as-bal">지금 잔액</label><input id="as-bal" class="num" inputmode="numeric" placeholder="0" value="${fmtInput(a.bal || 0)}"></div>
+      <div class="field"><label class="label" for="as-rate">금리 (연 %)</label><input id="as-rate" inputmode="decimal" placeholder="예: 3.5" value="${a.rate || ""}"></div>
+      <div class="field"><label class="label" for="as-monthly">매달 넣는 돈</label><input id="as-monthly" class="num" inputmode="numeric" placeholder="적금·청약이면 입력" value="${fmtInput(a.monthly || 0)}"></div>
+      <div class="field"><label class="label" for="as-start">가입일</label><input id="as-start" type="date" value="${esc(a.start || "")}"></div>
+      <div class="field"><label class="label" for="as-mat">만기일</label><input id="as-mat" type="date" value="${esc(a.maturity || "")}"></div>
+    </div>
+    <p class="note">만기 예상은 단리·이자소득세 15.4% 기준 대략치예요. 실제 금액은 은행 앱에서 확인하세요.</p>
+    <div class="row" style="justify-content:space-between">${AS.edit !== "new" ? `<button class="btn danger" data-as="del" data-id="${esc(AS.edit)}">삭제</button>` : "<span></span>"}
+      <span class="row"><button class="btn" data-as="cancel">취소</button><button class="btn primary" data-as="save">저장</button></span></div>
+  </section>`;
+}
+
+function viewAsset(){
+  const sm = asSummary(), { L, total, byRole, prev } = sm;
+  const diff = prev !== undefined ? total - prev : null;
+  const bar = total ? AS_ROLES.map(([k, n, , c]) => byRole[k] ? `<i style="width:${byRole[k] / total * 100}%;background:${c}" title="${n}"></i>` : "").join("") : "";
+  const sorted = [...L].sort((a, b) => AS_ROLES.findIndex(r => r[0] === a.role) - AS_ROLES.findIndex(r => r[0] === b.role) || (b.bal || 0) - (a.bal || 0));
+  const icon = { ok: "✅", todo: "⬜", warn: "⚠️", info: "💡" };
+  return `${topbar("내 자산", false)}${sampleFlag()}
+  <div class="grid">
+    <section class="sheet hero as-hero">
+      <div><div class="label">총 자산</div><div class="big num">${won(total)}</div>
+        <div class="note">${diff === null ? "다음 달부터 지난달과 비교해 보여 드려요" : `지난달보다 <b class="${diff >= 0 ? "c-in" : "c-out"}">${diff >= 0 ? "▲" : "▼"} ${won(Math.abs(diff))}</b>`}${sm.monthlyIn ? ` · 매달 ${man(sm.monthlyIn)}원씩 쌓는 중` : ""}</div>
+        ${total ? `<div class="stack" style="margin-top:12px">${bar}</div>
+        <div class="as-legend">${AS_ROLES.map(([k, n, , c]) => `<span><i style="background:${c}"></i>${n} <b class="num">${man(byRole[k])}원</b></span>`).join("")}</div>` : ""}
+      </div>
+      <div class="as-soon"><div class="label">다가오는 만기</div>
+        ${sm.soon.length ? sm.soon.slice(0, 3).map(a => { const mt = asMaturity(a); return `<div class="kv-row"><span>${esc(a.name)} <span class="pill">${dLabel(a.maturity)}</span></span><b class="num">${won(mt ? mt.total : a.bal || 0)}</b></div>`; }).join("") : `<p class="note">예금·적금에 만기일을 넣으면 여기서 D-day를 보여 줘요.</p>`}
+      </div>
+    </section>
+    ${AS.edit ? asForm() : ""}
+    <section class="sheet"><h2>계좌 <small><button class="btn sm primary" data-as="new">+ 계좌 추가</button></small></h2>
+      ${sorted.length ? sorted.map(asRow).join("") : `<div class="empty"><strong>등록된 계좌가 없어요</strong>월급통장, 비상금 통장, 적금부터 하나씩 넣어 보세요. 계좌번호는 필요 없고 이름과 잔액만 있으면 돼요.</div>`}
+      ${sorted.length ? `<p class="note" style="margin-top:8px">잔액이 바뀌면 '새 잔액' 칸에 적고 칸 밖을 누르면 저장돼요.</p>` : ""}
+    </section>
+    <section class="sheet"><h2>목돈 정리 체크리스트 <small>일반적인 순서예요</small></h2>
+      <div class="as-check">${asCheck(sm).map(([s, t, d]) => `<div class="as-ck ${s}"><span>${icon[s]}</span><span><b>${esc(t)}</b><span class="note">${esc(d)}</span></span></div>`).join("")}</div>
+      <p class="note" style="margin-top:10px">특정 상품을 추천하는 게 아니라, 돈을 쓰임새별로 나눠 두는 일반적인 원칙이에요. 가입 전에는 상품 설명서와 금융회사 안내를 꼭 확인하세요.</p>
+    </section>
+  </div>`;
+}
+
+// 홈 화면 카드
+function assetHomeCard(){
+  const L = assets(); if (!L.length) return `<button class="ai-entry" data-nav="asset"><span class="ai-orb sm" style="background:linear-gradient(140deg,var(--save),#5B3BD6)">💰</span><span><b>통장·적금도 한곳에서 보기</b><span class="note">목돈·비상금·만기를 정리해요</span></span><span class="chev">›</span></button>`;
+  const sm = asSummary(), next = sm.soon[0];
+  return `<button class="ai-entry" data-nav="asset"><span class="ai-orb sm" style="background:linear-gradient(140deg,var(--save),#5B3BD6)">💰</span><span><b>내 자산 ${won(sm.total)}</b><span class="note">${next ? `${esc(next.name)} 만기 ${dLabel(next.maturity)}` : `계좌 ${L.length}개 · 비상금 ${man(sm.byRole.emergency)}원`}</span></span><span class="chev">›</span></button>`;
+}
+
+function asSnapshot(){ const L = assets(); (S.settings.assetHist = S.settings.assetHist || {})[ymKey(new Date())] = L.reduce((s, a) => s + (a.bal || 0), 0); }
+function asSave(){
+  const name = $("#as-name").value.trim().slice(0, 30);
+  if (!name) { toast("이름을 입력해 주세요"); return; }
+  const rec = { kind: $("#as-kind").value, role: $("#as-role").value, name, bank: $("#as-bank").value.trim().slice(0, 20),
+    bal: parseAmt($("#as-bal").value), rate: Math.max(0, Math.min(30, parseFloat($("#as-rate").value) || 0)), monthly: parseAmt($("#as-monthly").value),
+    start: $("#as-start").value || "", maturity: $("#as-mat").value || "", updated: today() };
+  if (AS.edit === "new") assets().push({ id: uid(), ...rec });
+  else { const a = assets().find(x => x.id === AS.edit); if (a) Object.assign(a, rec); }
+  AS.edit = null; asSnapshot(); render(); saveSettings(); toast("저장했어요");
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-as]"); if (!b) return;
+  const k = b.dataset.as;
+  if (k === "new") { AS.edit = "new"; render(); setTimeout(() => { $("#as-form")?.scrollIntoView({ behavior: "smooth", block: "start" }); $("#as-name")?.focus(); }, 30); }
+  else if (k === "edit") { AS.edit = b.dataset.id; render(); setTimeout(() => $("#as-form")?.scrollIntoView({ behavior: "smooth", block: "start" }), 30); }
+  else if (k === "cancel") { AS.edit = null; render(); }
+  else if (k === "save") asSave();
+  else if (k === "del") { const a = assets().find(x => x.id === b.dataset.id); if (a && confirm(`'${a.name}' 계좌를 목록에서 지울까요?`)) { S.settings.assets = assets().filter(x => x.id !== a.id); AS.edit = null; asSnapshot(); render(); saveSettings(); } }
+});
+document.addEventListener("change", e => {
+  const el = e.target; if (!el.dataset || !el.dataset.asbal) return;
+  const v = parseAmt(el.value), a = assets().find(x => x.id === el.dataset.asbal); if (!a || !el.value.trim()) return;
+  a.bal = v; a.updated = today(); asSnapshot(); render(); saveSettings(); toast(`${a.name} 잔액 ${won(v)}`);
+});
+
 boot();
 })();
