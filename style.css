@@ -400,3 +400,10 @@ svg text{fill:var(--muted);font-size:10px;font-family:var(--f-num)}
 .as-ck.warn{background:color-mix(in srgb,var(--warn) 12%,transparent)}
 .as-ck.ok{background:color-mix(in srgb,var(--in) 10%,transparent)}
 @media (max-width:560px){.as-row{grid-template-columns:28px 1fr}.as-r{grid-column:2;align-items:flex-start}.as-r .row{justify-content:flex-start!important}}
+/* 배분 직접 정하기 */
+.split-ed{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:14px 0 4px;padding:14px;border-radius:14px;background:var(--sunk)}
+.split-ed .field{gap:6px}
+.split-in{display:flex;align-items:center;gap:4px}
+.split-in input{width:64px;font-size:18px;font-weight:700;text-align:right}
+.split-ed input[type=range]{width:100%;accent-color:var(--accent)}
+@media (max-width:560px){.split-ed{grid-template-columns:1fr}}
