@@ -1934,8 +1934,16 @@ function asMaturity(a){
   return null;
 }
 
+// Pulse(주식 앱) 포트폴리오 평가금액: 같은 계정 정보(user_metadata.market_pf_value)에서 읽어 '장기 자금'으로 보여 줘요
+let pulseAt = 0;
+function pulseAsset(){
+  const m = D.user && D.user.user_metadata && D.user.user_metadata.market_pf_value;
+  if (sb && D.user && Date.now() - pulseAt > 5 * 60e3) { pulseAt = Date.now(); sb.auth.getUser().then(({ data }) => { const n = data && data.user; if (!n) return; const old = JSON.stringify(m || null), nv = JSON.stringify((n.user_metadata || {}).market_pf_value || null); D.user = n; if (old !== nv) softRender(); }).catch(() => {}); }
+  if (!m || !m.krw) return null;
+  return { id: "pulse", auto: true, kind: "invest", role: "long", name: "Pulse 주식", bank: `${m.n || 0}종목 · 자동`, bal: m.krw, cost: m.cost || 0, at: m.at };
+}
 function asSummary(){
-  const L = assets(), total = L.reduce((s, a) => s + (a.bal || 0), 0);
+  const pa = pulseAsset(), L = pa ? [...assets(), pa] : assets(), total = L.reduce((s, a) => s + (a.bal || 0), 0);
   const byRole = Object.fromEntries(AS_ROLES.map(([k]) => [k, 0])); L.forEach(a => byRole[a.role || "living"] += a.bal || 0);
   const pl = plan(), monthNeed = pl.fixedSum + pl.wants, emerTarget = monthNeed * 3;
   const hist = S.settings.assetHist || {}, [y, m] = ymKey(new Date()).split("-").map(Number);
@@ -1967,6 +1975,10 @@ function asCheck(sm){
 const dLabel = d => { const n = daysTo(d); return n === 0 ? "오늘 만기" : n > 0 ? `D-${n}` : "만기 지남"; };
 
 function asRow(a){
+  if (a.auto) { const pl = a.bal - (a.cost || 0), r = a.cost ? pl / a.cost : 0;
+    return `<div class="as-row"><span class="as-ic">📈</span><span class="as-t"><b>${esc(a.name)}</b> <span class="as-role" style="--c:var(--save)">장기 자금</span><span class="note">ISA·투자 · Pulse 포트폴리오에서 자동으로 가져와요${a.at ? ` · ${new Date(a.at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} 기준` : ""}</span>
+      ${a.cost ? `<span class="note">투자 원금 ${won(a.cost)} · 손익 <b class="${pl >= 0 ? "c-in" : "c-out"}">${pl >= 0 ? "+" : "−"}${won(Math.abs(pl))} (${(r * 100).toFixed(1)}%)</b></span>` : ""}</span>
+      <span class="as-r"><b class="num">${won(a.bal)}</b><a class="btn sm" href="../market/#/pf">Pulse에서 보기</a></span></div>`; }
   const [, kn, ic] = asKind(a.kind), [, rn, , rc] = asRole(a.role), mt = asMaturity(a);
   const meta = [a.bank, a.rate ? `연 ${a.rate}%` : "", a.monthly ? `매달 ${man(a.monthly)}원` : "", a.maturity ? `만기 ${a.maturity.slice(2).replace(/-/g, ".")} (${dLabel(a.maturity)})` : ""].filter(Boolean).join(" · ");
   return `<div class="as-row">
@@ -2031,12 +2043,12 @@ function viewAsset(){
 
 // 홈 화면 카드
 function assetHomeCard(){
-  const L = assets(); if (!L.length) return `<button class="ai-entry" data-nav="asset"><span class="ai-orb sm" style="background:linear-gradient(140deg,var(--save),#5B3BD6)">💰</span><span><b>통장·적금도 한곳에서 보기</b><span class="note">목돈·비상금·만기를 정리해요</span></span><span class="chev">›</span></button>`;
+  const L = assets(); if (!L.length && !pulseAsset()) return `<button class="ai-entry" data-nav="asset"><span class="ai-orb sm" style="background:linear-gradient(140deg,var(--save),#5B3BD6)">💰</span><span><b>통장·적금도 한곳에서 보기</b><span class="note">목돈·비상금·만기를 정리해요</span></span><span class="chev">›</span></button>`;
   const sm = asSummary(), next = sm.soon[0];
   return `<button class="ai-entry" data-nav="asset"><span class="ai-orb sm" style="background:linear-gradient(140deg,var(--save),#5B3BD6)">💰</span><span><b>내 자산 ${won(sm.total)}</b><span class="note">${next ? `${esc(next.name)} 만기 ${dLabel(next.maturity)}` : `계좌 ${L.length}개 · 비상금 ${man(sm.byRole.emergency)}원`}</span></span><span class="chev">›</span></button>`;
 }
 
-function asSnapshot(){ const L = assets(); (S.settings.assetHist = S.settings.assetHist || {})[ymKey(new Date())] = L.reduce((s, a) => s + (a.bal || 0), 0); }
+function asSnapshot(){ (S.settings.assetHist = S.settings.assetHist || {})[ymKey(new Date())] = asSummary().total; }
 function asSave(){
   const name = $("#as-name").value.trim().slice(0, 30);
   if (!name) { toast("이름을 입력해 주세요"); return; }
