@@ -78,7 +78,8 @@ function monthPay(job, ym, shiftsAll, noWeekly = {}, R = WRULES) {
     let wMin = 0, wDailyOT = 0;
     weeks[k].forEach(s => { const c = shiftCalc(s, R); wMin += c.worked; wDailyOT += c.dailyOT; });
     const excluded = !!noWeekly[job.id + "|" + k];
-    const eligible = wMin >= R.weeklyMinHours * 60 && !excluded;
+    // 일용직은 하루 단위 계약이라 보통 주휴수당이 없어요
+    const eligible = job.tax !== "daily" && wMin >= R.weeklyMinHours * 60 && !excluded;
     const weeklyPay = eligible ? Math.min(wMin, R.weeklyLimit) / R.weeklyLimit * 8 * wage : 0;
     const extraOT = Math.max(0, wMin - R.weeklyLimit - wDailyOT); // 하루 8시간 초과로 이미 잡힌 연장은 빼고
     return { key: k, end: weekEnd(k), minutes: wMin, eligible, excluded, weeklyPay, extraOT };
