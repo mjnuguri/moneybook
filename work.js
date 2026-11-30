@@ -93,6 +93,17 @@ function monthPay(job, ym, shiftsAll, noWeekly = {}, R = WRULES) {
   const ded = { incomeTax: 0, pension: 0, health: 0, ltc: 0, employment: 0, biz: 0 };
   let insExempt = false;
   if (job.tax === "33") ded.biz = Math.floor(gross * R.biz / 10) * 10;
+  else if (job.tax === "daily") {
+    // 일용직(쿠팡 물류센터 등): 고용보험 0.9% + 하루 15만원 넘는 부분만 소득세 2.7%(6% × 45%) + 지방소득세 10%
+    // 하루 소득세가 1,000원 미만이면 떼지 않아요(소액부징수)
+    ded.employment = Math.floor(gross * R.employment / 10) * 10;
+    for (const s of inMonth) {
+      const c = shiftCalc(s, R), day = c.worked / 60 * wage + (five ? (c.night + c.dailyOT) / 60 * wage * R.premium : 0);
+      const it = Math.floor(Math.max(0, day - 150000) * 0.06 * 0.45);
+      if (it >= 1000) ded.incomeTax += it + Math.floor(it * 0.1);
+    }
+    ded.incomeTax = Math.floor(ded.incomeTax / 10) * 10;
+  }
   else if (job.tax === "ins") {
     if (hours < R.insMinMonthlyHours) insExempt = true;
     else {

@@ -1004,7 +1004,7 @@ function buildContext(focus){
     저축목표: st.goals.map(g => ({ 이름: g.name, 목표: g.target, 모은돈: g.saved, 월저축: g.monthly })),
     프로필: st.profile || {},
     계산기결과: calcSummary,
-    근무: (st.work && st.work.jobs || []).map(j => { const p = MBWork.monthPay(j, now, allShifts(), work().noWeekly); return { 근무처: j.name, 시급: j.wage, 세금: j.tax === "33" ? "3.3%" : j.tax === "ins" ? "4대보험" : "없음", 다섯명이상: !!j.five, 이번달근무시간: +(p.minutes / 60).toFixed(1), 주휴수당: p.weeklyPay, 세전: p.gross, 예상실수령: p.net, 지급일: p.payDate }; }),
+    근무: (st.work && st.work.jobs || []).map(j => { const p = MBWork.monthPay(j, now, allShifts(), work().noWeekly); return { 근무처: j.name, 시급: j.wage, 세금: j.tax === "33" ? "3.3%" : j.tax === "daily" ? "일용직(고용보험 0.9%)" : j.tax === "ins" ? "4대보험" : "없음", 다섯명이상: !!j.five, 이번달근무시간: +(p.minutes / 60).toFixed(1), 주휴수당: p.weeklyPay, 세전: p.gross, 예상실수령: p.net, 지급일: p.payDate }; }),
     ...(focus ? { 지금보는계산기: CALCS.find(c => c.key === focus)?.title, 입력값: inputs } : {}),
   };
   return JSON.stringify(ctx);
@@ -1378,7 +1378,7 @@ function viewWork(){
   </section>
   ${pays.map(({ job, p }) => workDetail(job, p)).join("")}
   <section class="sheet"><h2>근무처 <small><button class="btn sm" data-act="wkJobNew">+ 추가</button></small></h2>
-    ${w.jobs.map(j => `<button class="tool-row" data-wkjob="${esc(j.id)}"><span class="tool-n" style="background:${j.color};color:#fff">${esc(j.name.slice(0, 1))}</span><span class="tool-t"><b>${esc(j.name)}</b><span class="note">시급 ${won(j.wage)} · ${j.tax === "33" ? "3.3%" : j.tax === "ins" ? "4대보험" : "공제 없음"} · ${j.five ? "5인 이상" : "5인 미만"} · 매달 ${j.payday}일${Number(j.payOffset) ? "(다음 달)" : ""}</span></span><span class="tool-s">${shortTime(j.start)}–${shortTime(j.end)}</span><span class="chev">›</span></button>`).join("")}
+    ${w.jobs.map(j => `<button class="tool-row" data-wkjob="${esc(j.id)}"><span class="tool-n" style="background:${j.color};color:#fff">${esc(j.name.slice(0, 1))}</span><span class="tool-t"><b>${esc(j.name)}</b><span class="note">시급 ${won(j.wage)} · ${j.tax === "33" ? "3.3%" : j.tax === "daily" ? "일용직 0.9%" : j.tax === "ins" ? "4대보험" : "공제 없음"} · ${j.five ? "5인 이상" : "5인 미만"} · 매달 ${j.payday}일${Number(j.payOffset) ? "(다음 달)" : ""}</span></span><span class="tool-s">${shortTime(j.start)}–${shortTime(j.end)}</span><span class="chev">›</span></button>`).join("")}
   </section>
   <p class="note">기준: ${WR.year}년 최저임금 ${won(WR.minWage)}, 4대보험 근로자 부담(국민연금 4.75%·건강 3.595%·장기요양·고용 0.9%). 소득세는 추정치예요. 실제 급여명세서와 다를 수 있어요.</p>`;
 }
@@ -1389,6 +1389,7 @@ function workDetail(job, p){
     job.five && p.overtime ? ["연장수당 (+50%)", won(p.otPay), hm(p.overtime)] : null,
     ["세전 합계", won(p.gross)],
     ...(job.tax === "33" ? [["3.3% 원천징수", "−" + won(p.ded.biz)]] : []),
+    ...(job.tax === "daily" ? [["고용보험 0.9%", "−" + won(p.ded.employment)], ["소득세(일용)", p.ded.incomeTax ? "−" + won(p.ded.incomeTax) : "0원", "하루 15만원 이하면 소득세가 없어요"]] : []),
     ...(job.tax === "ins" ? (p.insExempt ? [["4대보험", "0원", "월 60시간 미만이라 보통 가입 대상이 아니에요"]] : [["국민연금", "−" + won(p.ded.pension)], ["건강·장기요양", "−" + won(p.ded.health + p.ded.ltc)], ["고용보험", "−" + won(p.ded.employment)]]).concat([["소득세(추정)", "−" + won(p.ded.incomeTax)]]) : []),
   ];
   return `<details class="sheet adv work-detail"><summary><span class="dot" style="background:${job.color}"></span> ${esc(job.name)} 급여 계산 <b class="num">${won(p.net)}</b></summary>
@@ -1424,7 +1425,7 @@ function renderWorkModal(){
     <div class="field"><label class="label" for="jb-name">이름</label><input id="jb-name" value="${esc(j.name)}" placeholder="예: 야간 편의점" maxlength="20"></div>
     <div class="grid g2">
       <div class="field"><label class="label" for="jb-wage">시급</label><div class="unit-in"><input id="jb-wage" class="num" inputmode="numeric" value="${fmtInput(j.wage)}"><span>원</span></div></div>
-      <div class="field"><label class="label" for="jb-tax">세금</label><select id="jb-tax"><option value="33" ${j.tax === "33" ? "selected" : ""}>3.3% (프리랜서·알바 흔한 방식)</option><option value="ins" ${j.tax === "ins" ? "selected" : ""}>4대보험 + 소득세</option><option value="none" ${j.tax === "none" ? "selected" : ""}>공제 없음</option></select></div>
+      <div class="field"><label class="label" for="jb-tax">세금</label><select id="jb-tax"><option value="33" ${j.tax === "33" ? "selected" : ""}>3.3% (프리랜서·알바 흔한 방식)</option><option value="daily" ${j.tax === "daily" ? "selected" : ""}>일용직 · 고용보험 0.9% (쿠팡 물류 등)</option><option value="ins" ${j.tax === "ins" ? "selected" : ""}>4대보험 + 소득세</option><option value="none" ${j.tax === "none" ? "selected" : ""}>공제 없음</option></select></div>
       <div class="field"><label class="label" for="jb-payday">월급날</label><div class="unit-in"><input id="jb-payday" inputmode="numeric" value="${j.payday}"><span>일</span></div></div>
       <div class="field"><label class="label" for="jb-off">지급 시기</label><select id="jb-off"><option value="1" ${Number(j.payOffset) ? "selected" : ""}>다음 달에 지급</option><option value="0" ${Number(j.payOffset) ? "" : "selected"}>그달에 지급</option></select></div>
       <div class="field"><label class="label" for="jb-start">기본 시작</label><input id="jb-start" type="time" value="${esc(j.start)}"></div>
