@@ -192,6 +192,24 @@ function totals(txs){
   }
   return t;
 }
+// 카테고리별 생활비 예산을 월급 배분의 생활비에 맞춰요 (비율은 유지, 합계는 정확히 target)
+const catSum = () => S.settings.cats.filter(c=>c.group==="living").reduce((a,c)=>a+(c.budget||0),0);
+function syncCats(target){
+  const L = S.settings.cats.filter(c => c.group === "living"), sum = catSum();
+  const W = {food:.38,cafe:.08,trans:.1,shop:.14,home:.07,fun:.1,health:.05,gift:.04,etc:.04};
+  const w = c => sum ? (c.budget || 0) / sum : (W[c.id] ?? .03);
+  const tw = L.reduce((a, c) => a + w(c), 0) || 1;
+  const next = L.map(c => Math.round(w(c) / tw * target / 100) * 100);
+  const big = next.indexOf(Math.max(...next)); next[big] += Math.round(target) - next.reduce((a, b) => a + b, 0);
+  L.forEach((c, i) => c.budget = Math.max(0, next[i]));
+  S.settings.catsSynced = true;
+}
+// 배분이 바뀔 때: 카테고리 예산이 생활비와 맞춰져 있던 경우에만 따라가요 (직접 고친 예산은 건드리지 않음)
+function followWants(oldWants){
+  const sum = catSum(), now = plan().wants;
+  if (!sum || Math.round(now) === Math.round(oldWants)) return;
+  if (S.settings.catsSynced !== false && Math.abs(sum - oldWants) < 1000) { syncCats(now); toast(`카테고리 예산도 생활비 ${won(now)}에 맞췄어요`); }
+}
 function livingBudget(){
   const sum = S.settings.cats.filter(c=>c.group==="living").reduce((a,c)=>a+(c.budget||0),0);
   return sum || plan().wants;
@@ -257,7 +275,7 @@ function viewHome(){
       <div>
         <div class="label">남은 생활비</div>
         <div class="big num ${livingLeft<0?"c-out":""}">${won(livingLeft)}</div>
-        <div class="note">생활비 예산 ${won(lb)} 중 ${won(t.living||0)} 사용</div>
+        <div class="note">생활비 예산 ${won(lb)} 중 ${won(t.living||0)} 사용${catSum() && Math.abs(catSum() - pl.wants) >= 1000 ? ` · <button class="linkbtn" data-act="autoBudget" style="color:inherit">월급 배분 생활비 ${man(pl.wants)}원에 맞추기</button>` : ""}</div>
         <div class="bar ${livingLeft<0?"over":(t.living/lb>.85?"near":"")}" style="margin-top:10px"><i style="width:${Math.min(100,lb?(t.living||0)/lb*100:0)}%"></i></div>
         <div class="trio">
           <div><span class="label">수입</span><span class="num c-in">${won(t.in)}</span></div>
@@ -412,7 +430,8 @@ function viewPlan(){
         <div><span class="label">비상금 목표</span><span class="num">${won(emerTarget)}</span><span class="note">한 달 지출의 3개월치</span></div>
       </div>
       ${pl.inc && pl.slack < 0 ? `<p class="notice" style="margin:12px 0 0">고정비가 배분액보다 ${won(-pl.slack)} 많아요. '빠듯한 달' 방식을 쓰거나 구독·통신비부터 줄여보세요.</p>` : pl.inc && pl.slack > 0 ? `<p class="note" style="margin:12px 0 0">고정비 몫에서 ${won(pl.slack)}이 남아요. 저축으로 돌리면 월 ${won(pl.save+pl.slack)}을 모을 수 있어요.</p>`:""}
-      <div class="row" style="margin-top:12px"><button class="btn primary" data-act="autoBudget">생활비 ${won(pl.wants)}를 카테고리에 자동 배분</button></div>
+      ${catSum() && Math.abs(catSum() - pl.wants) >= 1000 ? `<p class="notice" style="margin:12px 0 0">카테고리별 예산 합계가 <b>${won(catSum())}</b>라서, 홈의 '남은 생활비'는 이 금액 기준이에요. 월급 배분의 생활비 ${won(pl.wants)}에 맞추려면 아래 버튼을 누르세요.</p>` : ""}
+      <div class="row" style="margin-top:12px"><button class="btn primary" data-act="autoBudget">${catSum() ? `카테고리 예산을 생활비 ${won(pl.wants)}에 맞추기` : `생활비 ${won(pl.wants)}를 카테고리에 자동 배분`}</button></div>
       <p class="note" style="margin:8px 0 0">일반적인 예산 비율을 계산해 주는 도구예요. 금융 상품 추천이나 투자 조언은 아니에요.</p>
     </section>
 
@@ -1495,7 +1514,7 @@ document.addEventListener("click", async e => {
     if (M.type === "save" && !M.id && S.lastSaveSrc === "pool") M.method = POOL;
     renderModal(); return; }
   if (d.mcat) { readModal(); M.cat = d.mcat; renderModal(); return; }
-  if (d.preset) { if (d.preset === "custom" && !S.settings.split) { const p = presetOf(S.settings); S.settings.split = { needs:p.needs, wants:p.wants, save:p.save }; } S.settings.preset = d.preset; render(); await saveSettings(); return; }
+  if (d.preset) { if (d.preset === "custom" && !S.settings.split) { const p = presetOf(S.settings); S.settings.split = { needs:p.needs, wants:p.wants, save:p.save }; } const ow = plan().wants; S.settings.preset = d.preset; followWants(ow); render(); await saveSettings(); return; }
   if (d.bf) { S.bookFilter = d.bf; render(); return; }
   if (d.delcard) { S.settings.cards = S.settings.cards.filter(c=>c.id!==d.delcard); render(); await saveSettings(); return; }
   if (d.cardf !== undefined) { S.bookCard = d.cardf; render(); return; }
@@ -1551,9 +1570,8 @@ document.addEventListener("click", async e => {
     }
     case "autoBudget": {
       const wants = plan().wants; if (!wants) { toast("먼저 월 실수령액을 입력해 주세요"); return; }
-      const W = {food:.38,cafe:.08,trans:.1,shop:.14,home:.07,fun:.1,health:.05,gift:.04,etc:.04};
-      S.settings.cats.forEach(c => { if (c.group === "living") c.budget = Math.round((W[c.id] ?? .03) * wants / 1000) * 1000; });
-      render(); toast("생활비 예산을 나눴어요. 칸을 눌러 조정할 수 있어요"); await saveSettings(); break;
+      const had = catSum(); syncCats(wants);
+      render(); toast(had ? "지금 비율 그대로 생활비에 맞췄어요" : "생활비 예산을 나눴어요. 칸을 눌러 조정할 수 있어요"); await saveSettings(); break;
     }
     case "addGoal": {
       const name = $("#g-name").value.trim().slice(0,40), target = parseAmt($("#g-target").value), monthly = parseAmt($("#g-monthly").value);
@@ -1631,6 +1649,7 @@ document.addEventListener("click", async e => {
 let budgetTimer = null, incTimer = null, splitTimer = null;
 function setSplit(k, v, final){
   const sp = S.settings.split || (S.settings.split = { needs:50, wants:30, save:20 });
+  if (S.splitBase === undefined) S.splitBase = plan().wants;
   v = Math.max(0, Math.min(100, Number(v) || 0));
   const other = k === "save" ? "wants" : "save", fixedK = ["needs","wants","save"].find(x => x !== k && x !== other);
   sp[k] = Math.min(v, 100 - sp[fixedK]); sp[other] = Math.max(0, 100 - sp[fixedK] - sp[k]);
@@ -1640,6 +1659,7 @@ function setSplit(k, v, final){
     document.querySelectorAll(`[data-split="${x}"]`).forEach(el => { if (el !== document.activeElement || final) el.value = el.type === "range" ? sp[x] : fp(sp[x]); });
     document.querySelectorAll(`[data-splitamt="${x}"]`).forEach(el => { if (el !== document.activeElement || final) el.value = fmtInput(Math.round(inc * sp[x] / 100)) || "0"; });
   });
+  if (final) { followWants(S.splitBase); S.splitBase = undefined; }
   clearTimeout(splitTimer); splitTimer = setTimeout(() => { saveSettings(); if (final) render(); }, final ? 0 : 400);
 }
 // 실수령액: 입력하는 즉시 저장 (아이폰에서 칸을 벗어나지 않고 앱을 닫아도 남도록)
@@ -1647,11 +1667,13 @@ function setSplit(k, v, final){
 function applyIncome(v){
   const st = S.settings, old = st.income || 0;
   if (v === old) return;
+  const oldWants = plan().wants;
   if (st.preset === "custom" && st.split && old && v) {
     const sp = st.split, needs = Math.min(v, old * sp.needs / 100), wants = Math.min(v - needs, old * sp.wants / 100);
     sp.needs = needs / v * 100; sp.wants = wants / v * 100; sp.save = Math.max(0, 100 - sp.needs - sp.wants);
   }
   st.income = v;
+  followWants(oldWants);
 }
 function setIncome(v, final){
   const old = S.incBase !== undefined ? S.incBase : (S.settings.income || 0);
@@ -1681,7 +1703,7 @@ document.addEventListener("change", async e => {
   if (el.id === "inc") { clearTimeout(incTimer); setIncome(parseAmt(el.value), true); }
   if (el.dataset && el.dataset.split) { setSplit(el.dataset.split, el.value, true); return; }
   if (el.dataset && el.dataset.splitamt) { const inc = S.settings.income || 0; if (!inc) { toast("먼저 월 실수령액을 입력해 주세요"); el.value = ""; return; } setSplit(el.dataset.splitamt, parseAmt(el.value) / inc * 100, true); return; }
-  if (el.classList.contains("budget-in")) { const c = S.settings.cats.find(x=>x.id===el.dataset.cat); if (c) { c.budget = parseAmt(el.value); clearTimeout(budgetTimer); budgetTimer = setTimeout(async()=>{ render(); await saveSettings(); }, 300); } }
+  if (el.classList.contains("budget-in")) { const c = S.settings.cats.find(x=>x.id===el.dataset.cat); if (c) { c.budget = parseAmt(el.value); S.settings.catsSynced = false; clearTimeout(budgetTimer); budgetTimer = setTimeout(async()=>{ render(); await saveSettings(); }, 300); } }
   if (el.classList.contains("card-limit")) { const c = S.settings.cards.find(x=>x.id===el.dataset.card); if (c) { c.limit = parseAmt(el.value); await saveSettings(); } }
   if (el.classList.contains("calc-in") && (el.tagName === "SELECT" || el.type === "checkbox")) { onCalcInput(true); return; }
   if (el.id === "imp-file") { const f = el.files && el.files[0]; el.value = ""; handleImportFile(f); return; }
