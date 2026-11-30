@@ -1336,6 +1336,27 @@ const allShifts = () => Object.values(work().shifts).flat();
 const jobById = id => work().jobs.find(j => j.id === id);
 function monthPays(ym){ return work().jobs.map(j => ({ job: j, p: MBWork.monthPay(j, ym, allShifts(), work().noWeekly) })); }
 function shiftsOn(date){ return (work().shifts[date.slice(0, 7)] || []).filter(s => s.date === date); }
+// 이번 달에서 같은 요일 남은 날짜들
+function sameWeekdaysLeft(day){ const out = [], dt = new Date(day + "T00:00:00"); for (;;) { dt.setDate(dt.getDate() + 7); const iso = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`; if (!iso.startsWith(day.slice(0, 7))) break; out.push(iso); } return out; }
+// 반복을 켜면 이 날 이미 넣은 근무도 남은 같은 요일에 복사하고, 바로 끄면 방금 복사한 것만 되돌려요
+function repeatExisting(on){
+  const w = work();
+  if (!on) {
+    const ids = WK.repeatAdded || []; if (!ids.length) return;
+    Object.keys(w.shifts).forEach(k => w.shifts[k] = w.shifts[k].filter(s => !ids.includes(s.id)));
+    WK.repeatAdded = []; render(); renderWorkModal(); saveSettings(); toast(`반복으로 넣은 근무 ${ids.length}개를 뺐어요`); return;
+  }
+  const base = shiftsOn(WK.day); if (!base.length) return; // 근무를 고르면 그때 반복돼요
+  const added = [];
+  for (const dd of sameWeekdaysLeft(WK.day)) for (const s of base) {
+    if (shiftsOn(dd).some(x => x.job === s.job)) continue;
+    const job = jobById(s.job); if (!job) continue;
+    addShift(job, dd, s.start, s.end, s.brk); const k = dd.slice(0, 7); added.push(w.shifts[k][w.shifts[k].length - 1].id);
+  }
+  WK.repeatAdded = added;
+  render(); renderWorkModal(); saveSettings();
+  toast(added.length ? `남은 ${DOW[new Date(WK.day + "T00:00:00").getDay()]}요일에 근무 ${added.length}개를 넣었어요` : "남은 같은 요일에 이미 근무가 있어요");
+}
 function addShift(job, date, start, end, brk){
   const w = work(), key = date.slice(0, 7);
   (w.shifts[key] = w.shifts[key] || []).push({ id: uid(), job: job.id, date, start: start || job.start, end: end || job.end, brk: brk ?? job.brk });
@@ -1416,7 +1437,7 @@ function renderWorkModal(){
       </div>`; }).join("") : `<p class="note" style="margin:0">아직 근무가 없어요. 아래에서 근무처를 누르면 기본 시간으로 바로 추가돼요.</p>`}
       <div class="label">근무 추가</div>
       <div class="chips">${work().jobs.map(j => `<button data-wkadd="${esc(j.id)}" style="--c:${j.color}" class="jobchip">${esc(j.name)} <small>${shortTime(j.start)}–${shortTime(j.end)}</small></button>`).join("")}</div>
-      <label class="switch" for="wk-repeat"><input type="checkbox" id="wk-repeat" ${WK.repeat ? "checked" : ""}><span>이번 달 남은 ${DOW[dt.getDay()]}요일마다 반복</span></label>
+      <label class="switch" for="wk-repeat"><input type="checkbox" id="wk-repeat" ${WK.repeat ? "checked" : ""}><span>이번 달 남은 ${DOW[dt.getDay()]}요일마다 반복${(() => { const L = sameWeekdaysLeft(WK.day); return L.length ? ` <small class="note">(${L.map(x => Number(x.slice(8))).join("·")}일)</small>` : ` <small class="note">(남은 ${DOW[dt.getDay()]}요일 없음)</small>`; })()}</span></label>
     </div></div>`;
     return;
   }
@@ -1538,13 +1559,13 @@ document.addEventListener("click", async e => {
   const b = e.target.closest("[data-nav],[data-act],[data-mon],[data-edit],[data-mtype],[data-mcat],[data-preset],[data-bf],[data-calc],[data-aiq],[data-impmode],[data-shotdel],[data-wkday],[data-wkadd],[data-wkdel],[data-wkjob],[data-jbcolor],[data-delcard],[data-cardf],[data-delfixed],[data-gadd],[data-gdel]");
   if (!b) return;
   const d = b.dataset;
-  if (d.wkday) { WK.modal = "day"; WK.day = d.wkday; WK.repeat = false; renderWorkModal(); return; }
+  if (d.wkday) { WK.modal = "day"; WK.day = d.wkday; WK.repeat = false; WK.repeatAdded = []; renderWorkModal(); return; }
   if (d.wkjob) { WK.modal = "job"; WK.job = d.wkjob; renderWorkModal(); return; }
   if (d.jbcolor) { $("#jb-color").value = d.jbcolor; document.querySelectorAll(".color").forEach(c => c.classList.toggle("on", c.dataset.jbcolor === d.jbcolor)); return; }
   if (d.wkadd) {
     const job = jobById(d.wkadd); if (!job) return;
     const dates = [WK.day];
-    if (WK.repeat) { const dt = new Date(WK.day + "T00:00:00"); for (;;) { dt.setDate(dt.getDate() + 7); const iso = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`; if (!iso.startsWith(WK.day.slice(0, 7))) break; dates.push(iso); } }
+    if (WK.repeat) dates.push(...sameWeekdaysLeft(WK.day));
     let n = 0; dates.forEach((dd, i) => { if (i === 0 || !shiftsOn(dd).some(s => s.job === job.id)) { addShift(job, dd); n++; } });
     render(); renderWorkModal(); saveSettings(); if (n > 1) toast(`${job.name} 근무 ${n}일을 넣었어요`); return;
   }
@@ -1769,7 +1790,7 @@ document.addEventListener("change", async e => {
   if (el.classList.contains("card-limit")) { const c = S.settings.cards.find(x=>x.id===el.dataset.card); if (c) { c.limit = parseAmt(el.value); await saveSettings(); } }
   if (el.classList.contains("calc-in") && (el.tagName === "SELECT" || el.type === "checkbox")) { onCalcInput(true); return; }
   if (el.id === "imp-file") { const f = el.files && el.files[0]; el.value = ""; handleImportFile(f); return; }
-  if (el.id === "wk-repeat") { WK.repeat = el.checked; return; }
+  if (el.id === "wk-repeat") { WK.repeat = el.checked; repeatExisting(el.checked); return; }
   if (el.dataset.wkset) { const s = allShifts().find(x => x.id === el.dataset.wkset); if (s) { s[el.dataset.k] = el.dataset.k === "brk" ? Math.max(0, parseInt(el.value) || 0) : el.value; render(); renderWorkModal(); saveSettings(); } return; }
   if (el.dataset.wkweek) { const w = work(); if (el.checked) delete w.noWeekly[el.dataset.wkweek]; else w.noWeekly[el.dataset.wkweek] = true; render(); saveSettings(); return; }
   if (el.id === "imp-method") { IMP.method = el.value; return; }
