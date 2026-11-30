@@ -1412,7 +1412,9 @@ function workDetail(job, p){
     job.five && p.overtime ? ["연장수당 (+50%)", won(p.otPay), hm(p.overtime)] : null,
     ["세전 합계", won(p.gross)],
     ...(job.tax === "33" ? [["3.3% 원천징수", "−" + won(p.ded.biz)]] : []),
-    ...(job.tax === "daily" ? [["고용보험 0.9%", "−" + won(p.ded.employment)], ["소득세(일용)", p.ded.incomeTax ? "−" + won(p.ded.incomeTax) : "0원", "하루 15만원 이하면 소득세가 없어요"]] : []),
+    ...(job.tax === "daily" ? [["고용보험 0.9%", "−" + won(p.ded.employment)], ["소득세(일용)", p.ded.incomeTax ? "−" + won(p.ded.incomeTax) : "0원", "하루 15만원 이하면 소득세가 없어요"],
+      ...(p.dailyIns ? [["국민연금", "−" + won(p.ded.pension), `이번 달 ${p.workDays}일 근무 · 8일 이상이라 대상이에요`], ["건강·장기요양", "−" + won(p.ded.health + p.ded.ltc)]]
+        : [["국민연금·건강보험", "0원", `이번 달 ${p.workDays}일 근무 · 8일(또는 60시간) 이상이면 붙어요`]])] : []),
     ...(job.tax === "ins" ? (p.insExempt ? [["4대보험", "0원", "월 60시간 미만이라 보통 가입 대상이 아니에요"]] : [["국민연금", "−" + won(p.ded.pension)], ["건강·장기요양", "−" + won(p.ded.health + p.ded.ltc)], ["고용보험", "−" + won(p.ded.employment)]]).concat([["소득세(추정)", "−" + won(p.ded.incomeTax)]]) : []),
   ];
   return `<details class="sheet adv work-detail"><summary><span class="dot" style="background:${job.color}"></span> ${esc(job.name)} 급여 계산 <b class="num">${won(p.net)}</b></summary>
@@ -1482,6 +1484,16 @@ function syncWorkPay(manual){
     if (sp.net <= 0 || sp.payDate > t) continue;
     if (!manual && (!job.created || sp.payDate < job.created)) continue;
     recs.push({ id: uid(), ts: Date.now(), type: "in", cat: "salary", amt: sp.net, d: sp.payDate, memo: `${job.name} ${Number(s.date.slice(5, 7))}/${Number(s.date.slice(8))} 일급`, method: "계좌이체", sample: false, deleted: false });
+    w.paid[key] = true;
+  }
+  // 일급 + 일용직: 한 달 8일 이상이면 국민연금·건강보험이 달이 끝난 뒤 따로 빠져요
+  const curYm = t.slice(0, 7);
+  for (const job of w.jobs.filter(j => j.payDaily && j.tax === "daily")) for (const ym of months) {
+    const key = job.id + "|" + ym + "|ins"; if (w.paid[key] || ym >= curYm) continue;
+    const p = MBWork.monthPay(job, ym, allShifts(), w.noWeekly);
+    if (!p.dailyIns || !p.insAmt) continue;
+    if (!manual && (!job.created || p.payDate < job.created)) continue;
+    recs.push({ id: uid(), ts: Date.now(), type: "out", cat: "ins", amt: p.insAmt, d: p.payDate, memo: `${job.name} ${Number(ym.slice(5))}월 국민연금·건강보험 (${p.workDays}일 근무)`, method: "계좌이체", sample: false, deleted: false });
     w.paid[key] = true;
   }
   for (const job of w.jobs.filter(j => !j.payDaily)) for (const ym of months) {

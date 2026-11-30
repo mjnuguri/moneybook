@@ -9,6 +9,7 @@ const WRULES = {
   dailyLimit: 8 * 60, weeklyLimit: 40 * 60,
   weeklyMinHours: 15,                      // 주휴수당 조건
   premium: 0.5,                            // 가산 50% (5인 이상 사업장)
+  dailyInsDays: 8,                         // 일용직: 한 달 8일 이상 근무하면 국민연금·건강보험 대상
   pension: 0.0475, health: 0.03595, ltcOfHealth: 0.1314, employment: 0.009,
   insMinMonthlyHours: 60,                  // 월 60시간 미만이면 4대보험 대상 아님(일반적인 경우)
   biz: 0.033,                              // 사업소득 원천징수 3% + 지방세 0.3%
@@ -145,10 +146,20 @@ function monthPay(job, ym, shiftsAll, noWeekly = {}, R = WRULES) {
     deductions = days.reduce((a, x) => a + x.deductions, 0);
     pd = days.length ? days.map(x => x.payDate).sort().pop() : ym + "-01";
   }
+  // 일용직도 한 달에 8일 이상(또는 60시간 이상) 일하면 국민연금·건강보험(+장기요양)을 떼요
+  const workDays = new Set(inMonth.map(s => s.date)).size;
+  let dailyIns = false;
+  if (job.tax === "daily" && (workDays >= R.dailyInsDays || hours >= R.insMinMonthlyHours)) {
+    dailyIns = true;
+    ded.pension = Math.floor(gross2 * R.pension / 10) * 10;
+    ded.health = Math.floor(gross2 * R.health / 10) * 10;
+    ded.ltc = Math.floor(ded.health * R.ltcOfHealth / 10) * 10;
+    deductions = Object.values(ded).reduce((a, b) => a + b, 0);
+  }
   return {
     job: job.id, ym, shifts: inMonth.length, minutes: worked, night, overtime: dailyOT + extraOT,
     base: Math.round(base), nightPay: Math.round(nightPay), otPay: Math.round(otPay), weeklyPay: Math.round(weeklyPay),
-    gross: gross2, ded, deductions, net: gross2 - deductions, insExempt, weeks: weekRows, payDate: pd, payDaily: !!job.payDaily,
+    gross: gross2, ded, deductions, net: gross2 - deductions, insExempt, weeks: weekRows, payDate: pd, payDaily: !!job.payDaily, workDays, dailyIns, insAmt: dailyIns ? ded.pension + ded.health + ded.ltc : 0,
     belowMin: wage > 0 && wage < R.minWage,
   };
 }
