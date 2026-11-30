@@ -377,3 +377,5 @@ svg text{fill:var(--muted);font-size:10px;font-family:var(--f-num)}
 @media (max-width:560px){.cal-chip{text-overflow:clip;text-align:center;padding:2px 1px}.cal-chip .cf{display:none}.cal-chip .ca{display:inline}}
 .work-goal{background:var(--in-soft);color:var(--in);border-radius:10px;padding:6px 10px;font-size:12.5px}
 .alert-card{border:1.5px solid var(--out-soft)}
+.linkbtn{background:none;border:0;padding:0;color:var(--accent);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
+#m-datehint .note{display:block;margin-top:4px}

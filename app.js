@@ -1392,10 +1392,17 @@ function syncWorkPay(manual){
 // ---------- add/edit modal ----------
 let M = null;
 function openModal(tx){
-  M = tx ? {...tx} : { id:null, type:"out", cat:"food", amt:0, d: S.month === ymKey(new Date()) ? today() : S.month+"-01", memo:"", method: S.lastMethod || methods()[0] };
+  M = tx ? {...tx} : { id:null, type:"out", cat:"food", amt:0, d: defaultDate(), memo:"", method: S.lastMethod || methods()[0] };
   renderModal();
   setTimeout(()=>$("#m-amt")?.focus(), 50);
 }
+// 연달아 기록할 때 마지막 날짜를 이어서 써요 (마지막 저장 후 30분 동안)
+function defaultDate(){
+  const L = S.lastDate;
+  if (L && Date.now() - L.at < 30 * 60 * 1000) return L.d;
+  return S.month === ymKey(new Date()) ? today() : S.month + "-01";
+}
+function dateHint(d){ return d === today() ? "" : `<span class="note">${Number(d.slice(5,7))}월 ${Number(d.slice(8))}일 기록 중 · <button type="button" class="linkbtn" data-act="mToday">오늘로</button></span>`; }
 function renderModal(){
   if (!M) { $("#modalRoot").innerHTML = ""; return; }
   const cats = M.type === "in" ? INCOME_CATS : S.settings.cats.filter(c => M.type === "save" ? c.group === "save" : c.group !== "save");
@@ -1405,7 +1412,7 @@ function renderModal(){
     <div class="seg">${[["out","지출"],["in","수입"],["save","저축"]].map(([k,l])=>`<button data-mtype="${k}" aria-pressed="${M.type===k}">${l}</button>`).join("")}</div>
     <input id="m-amt" class="amt-input" inputmode="numeric" placeholder="0원" value="${M.amt?M.amt.toLocaleString("ko-KR"):""}" aria-label="금액">
     <div class="chips" role="group" aria-label="카테고리">${cats.map(c=>`<button data-mcat="${esc(c.id)}" aria-pressed="${M.cat===c.id}">${esc(c.name)}</button>`).join("")}</div>
-    <div class="grid g2"><div class="field"><label class="label" for="m-date">날짜</label><input id="m-date" type="date" value="${esc(M.d)}"></div>
+    <div class="grid g2"><div class="field"><label class="label" for="m-date">날짜</label><input id="m-date" type="date" value="${esc(M.d)}"><span id="m-datehint">${M.id ? "" : dateHint(M.d)}</span></div>
     <div class="field"><label class="label" for="m-method">${M.type==="in"?"받은 곳":"결제 카드·수단"}</label><select id="m-method">${[...new Set([...methods(), ...(M.method?[M.method]:[])])].map(x=>`<option ${x===M.method?"selected":""}>${x}</option>`).join("")}</select></div></div>
     <div class="field"><label class="label" for="m-memo">메모</label><input id="m-memo" placeholder="예: 점심 김치찌개" value="${esc(M.memo)}"></div>
     <div class="row" style="justify-content:space-between">${M.id?`<button class="btn danger" data-act="delTx">삭제</button>`:"<span></span>"}<button class="btn primary" data-act="saveTx" style="min-width:120px">저장</button></div>
@@ -1490,6 +1497,7 @@ document.addEventListener("click", async e => {
     case "aiBudget": aiAsk("이번 달 예산을 넘었거나 80% 넘게 쓴 카테고리를 보고, 남은 기간 동안 어떻게 쓰면 예산을 맞출 수 있는지 구체적인 금액으로 알려줘. 다음 달 예산 조정이 필요하면 그것도 제안해줘.", "chat"); break;
     case "calcAsk": { const def = CALCS.find(c => c.key === S.calc); AI.focus = S.calc; aiAsk(`'${def ? def.title : "계산기"}' 계산 결과를 내 가계부 상황에 맞게 해석하고, 다음에 할 일을 알려줘.`, "chat", S.calc); break; }
     case "close": M = null; renderModal(); break;
+    case "mToday": { const i = $("#m-date"); if (i) i.value = today(); S.lastDate = null; const h = $("#m-datehint"); if (h) h.innerHTML = ""; break; }
     case "closeBg": if (e.target === b) { M = null; renderModal(); } break;
     case "saveTx": {
       readModal();
@@ -1497,6 +1505,7 @@ document.addEventListener("click", async e => {
       const old = M.id ? D.tx[M.id] : null;
       const rec = { id: M.id || uid(), ts: M.ts || Date.now(), type: M.type === "in" ? "in" : "out", cat: M.cat, amt: M.amt, d: M.d, memo: M.memo, method: M.method, sample: !!(old && old.sample), deleted:false, ...(M.fixedId?{fixedId:M.fixedId}:{}) };
       if (rec.type === "out") S.lastMethod = rec.method;
+      if (!old) S.lastDate = { d: rec.d, at: Date.now() };
       const targetMonth = rec.d.slice(0,7);
       M = null; renderModal(); putTx([rec]);
       toast(targetMonth===S.month ? "저장했어요" : `${Number(targetMonth.slice(5))}월 장부에 저장했어요`);
@@ -1593,17 +1602,32 @@ document.addEventListener("click", async e => {
     }
   }
 });
-let budgetTimer = null;
+let budgetTimer = null, incTimer = null;
+// 실수령액: 입력하는 즉시 저장 (아이폰에서 칸을 벗어나지 않고 앱을 닫아도 남도록)
+function setIncome(v, final){
+  const old = S.incBase !== undefined ? S.incBase : (S.settings.income || 0);
+  if (v !== (S.settings.income || 0)) { S.settings.income = v; saveSettings(); }
+  if (!final) return;
+  render();
+  // 이번 달 급여 기록이 예전 실수령액과 같다면 같이 바꿀지 물어봐요
+  const sal = old && v && v !== old ? S.monthDoc.tx.filter(x => x.type === "in" && x.cat === "salary" && x.amt === old) : [];
+  if (sal.length && confirm(`이번 달 급여 기록(${won(old)})도 ${won(v)}으로 바꿀까요?\n홈 화면의 '수입'은 실제 기록을 더해서 보여 줘요.`)) {
+    putTx(sal.map(x => ({ ...x, amt: v, ts: x.ts || Date.now() })));
+    toast("급여 기록도 바꿨어요");
+  }
+  S.incBase = undefined;
+}
 document.addEventListener("input", e => {
   const el = e.target;
   if (el.id === "aiInput") { el.style.height = "auto"; el.style.height = Math.min(160, el.scrollHeight) + "px"; return; }
   if (el.id === "bookQ") { S.bookQ = el.value; const pos = el.selectionStart; render(); const n = $("#bookQ"); n.focus(); n.setSelectionRange(pos,pos); return; }
   if (el.matches(".num[inputmode=numeric]") && el.id !== "m-amt" || el.id === "m-amt" || el.id === "ob-inc") { const v = fmtInput(el.value); if (v !== el.value) el.value = v; }
   if (el.classList.contains("calc-in") && el.tagName === "INPUT" && el.type !== "checkbox") onCalcInput(false);
+  if (el.id === "inc") { if (S.incBase === undefined) S.incBase = S.settings.income || 0; clearTimeout(incTimer); const v = parseAmt(el.value); incTimer = setTimeout(() => { S.settings.income = v; saveSettings(); }, 500); }
 });
 document.addEventListener("change", async e => {
   const el = e.target;
-  if (el.id === "inc") { S.settings.income = parseAmt(el.value); render(); await saveSettings(); }
+  if (el.id === "inc") { clearTimeout(incTimer); setIncome(parseAmt(el.value), true); }
   if (el.classList.contains("budget-in")) { const c = S.settings.cats.find(x=>x.id===el.dataset.cat); if (c) { c.budget = parseAmt(el.value); clearTimeout(budgetTimer); budgetTimer = setTimeout(async()=>{ render(); await saveSettings(); }, 300); } }
   if (el.classList.contains("card-limit")) { const c = S.settings.cards.find(x=>x.id===el.dataset.card); if (c) { c.limit = parseAmt(el.value); await saveSettings(); } }
   if (el.classList.contains("calc-in") && (el.tagName === "SELECT" || el.type === "checkbox")) { onCalcInput(true); return; }
