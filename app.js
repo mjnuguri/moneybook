@@ -20,6 +20,7 @@ const PRESETS = {
   tight:   { name:"빠듯한 달",     needs:60, wants:30, save:10, desc:"고정비가 클 때, 저축은 10%부터" },
 };
 // 직접 정하기: S.settings.split = {needs, wants, save}
+const fp = n => String(Math.round((Number(n) || 0) * 10) / 10); // 비율 표시 (소수 첫째 자리)
 const presetOf = st => st.preset === "custom" && st.split ? { name:"직접 정하기", ...st.split } : (PRESETS[st.preset] || PRESETS.basic);
 const DEFAULT_CATS = [
   {id:"rent", name:"주거·관리비", group:"fixed", budget:0},
@@ -385,10 +386,10 @@ function viewPlan(){
     + `<button data-preset="custom" aria-pressed="${st.preset==="custom"}">✎ 직접 정하기</button>`;
   const sp = presetOf(st), splitEd = st.preset === "custom" ? `<div class="split-ed">
       ${[["needs","고정비","c-in"],["wants","생활비",""],["save","저축","c-save"]].map(([k,l,c]) => `<div class="field"><label class="label" for="sp-${k}">${l}</label>
-        <div class="split-in"><input id="sp-${k}" data-split="${k}" type="number" inputmode="numeric" min="0" max="100" step="1" value="${sp[k]}"><span>%</span></div>
+        <div class="split-in"><input id="sp-${k}" data-split="${k}" type="number" inputmode="decimal" min="0" max="100" step="0.1" value="${fp(sp[k])}"><span>%</span></div>
         <input type="range" data-split="${k}" min="0" max="100" step="1" value="${sp[k]}" aria-label="${l} 비율">
-        <span class="note num ${c}">${won((st.income||0) * sp[k] / 100)}</span></div>`).join("")}
-      <p class="note" style="grid-column:1/-1;margin:0">고정비·생활비를 바꾸면 저축이, 저축을 바꾸면 생활비가 자동으로 맞춰져서 합계는 늘 100%예요.</p>
+        <div class="split-amt"><input class="num ${c}" inputmode="numeric" data-splitamt="${k}" value="${fmtInput(Math.round((st.income||0) * sp[k] / 100))}" aria-label="${l} 금액"><span>원</span></div></div>`).join("")}
+      <p class="note" style="grid-column:1/-1;margin:0">비율(%)이나 금액(원) 중 편한 쪽을 적으세요. 고정비·생활비를 바꾸면 저축이, 저축을 바꾸면 생활비가 자동으로 맞춰져서 합계는 늘 실수령액과 같아요.</p>
     </div>` : "";
   const emerTarget = (pl.fixedSum + pl.wants) * 3;
   return `${topbar("월급 배분과 예산", false)}${sampleFlag()}
@@ -402,9 +403,9 @@ function viewPlan(){
       ${splitEd}
       <div class="stack" aria-hidden="true"><i style="width:${pl.p.needs}%;background:var(--in)"></i><i style="width:${pl.p.wants}%;background:var(--accent)"></i><i style="width:${pl.p.save}%;background:var(--save)"></i></div>
       <div class="alloc">
-        <div><span class="label">고정비 ${pl.p.needs}%</span><span class="num c-in">${won(pl.needs)}</span><span class="note">등록된 고정비 ${won(pl.fixedSum)}</span></div>
-        <div><span class="label">생활비 ${pl.p.wants}%</span><span class="num" style="color:var(--accent)">${won(pl.wants)}</span><span class="note">주당 ${won(pl.wants/4.3)}</span></div>
-        <div><span class="label">저축 ${pl.p.save}%</span><span class="num c-save">${won(pl.save)}</span><span class="note">1년이면 ${won(pl.save*12)}</span></div>
+        <div><span class="label">고정비 ${fp(pl.p.needs)}%</span><span class="num c-in">${won(pl.needs)}</span><span class="note">등록된 고정비 ${won(pl.fixedSum)}</span></div>
+        <div><span class="label">생활비 ${fp(pl.p.wants)}%</span><span class="num" style="color:var(--accent)">${won(pl.wants)}</span><span class="note">주당 ${won(pl.wants/4.3)}</span></div>
+        <div><span class="label">저축 ${fp(pl.p.save)}%</span><span class="num c-save">${won(pl.save)}</span><span class="note">1년이면 ${won(pl.save*12)}</span></div>
         <div><span class="label">비상금 목표</span><span class="num">${won(emerTarget)}</span><span class="note">한 달 지출의 3개월치</span></div>
       </div>
       ${pl.inc && pl.slack < 0 ? `<p class="notice" style="margin:12px 0 0">고정비가 배분액보다 ${won(-pl.slack)} 많아요. '빠듯한 달' 방식을 쓰거나 구독·통신비부터 줄여보세요.</p>` : pl.inc && pl.slack > 0 ? `<p class="note" style="margin:12px 0 0">고정비 몫에서 ${won(pl.slack)}이 남아요. 저축으로 돌리면 월 ${won(pl.save+pl.slack)}을 모을 수 있어요.</p>`:""}
@@ -577,7 +578,7 @@ const GROSS = () => F.won("gross", "세전 연봉", grossGuess(), "원천징수�
 
 const CALCS = [
   { key:"split", group:"flow", title:"매달 어떻게 나눌까", desc:"월급을 고정비·생활비·저축으로", link:"plan",
-    status: () => { const p = plan(); return p.inc ? `저축 ${p.p.save}% · 월 ${man(p.save)}원` : "월급 입력 필요"; } },
+    status: () => { const p = plan(); return p.inc ? `저축 ${fp(p.p.save)}% · 월 ${man(p.save)}원` : "월급 입력 필요"; } },
   { key:"month", group:"flow", title:"이번 달 예산", desc:"카테고리별 남은 돈", link:"home",
     status: () => { const t = totals(monthTx(ymKey(new Date()))); return `생활비 ${man(livingBudget() - (t.living || 0))}원 남음`; } },
   { key:"report", group:"flow", title:"월간 리포트", desc:"어디에 썼는지 그래프로", link:"report", status: () => "차트·지난 달 비교" },
@@ -934,7 +935,7 @@ function buildContext(focus){
   const ctx = {
     오늘: today(), 월실수령액: st.income, 월급날: st.payday,
     자산: (st.assets || []).map(a => ({ 이름: a.name, 종류: asKind(a.kind)[1], 역할: asRole(a.role)[1], 잔액: a.bal, 연금리: a.rate, 매달: a.monthly, 만기: a.maturity })),
-    배분방식: `${p.p.name} (고정비 ${p.p.needs}% · 생활비 ${p.p.wants}% · 저축 ${p.p.save}%)`,
+    배분방식: `${p.p.name} (고정비 ${fp(p.p.needs)}% · 생활비 ${fp(p.p.wants)}% · 저축 ${fp(p.p.save)}%)`,
     배분금액: { 고정비: Math.round(p.needs), 생활비: Math.round(p.wants), 저축: Math.round(p.save) },
     생활비예산: Object.fromEntries(st.cats.filter(c => c.group === "living" && c.budget).map(c => [c.name, c.budget])),
     고정비목록: st.fixed.map(f => ({ 이름: f.name, 카테고리: catById(f.cat).name, 금액: f.amount, 출금일: f.day })),
@@ -1620,11 +1621,15 @@ document.addEventListener("click", async e => {
 let budgetTimer = null, incTimer = null, splitTimer = null;
 function setSplit(k, v, final){
   const sp = S.settings.split || (S.settings.split = { needs:50, wants:30, save:20 });
-  v = Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+  v = Math.max(0, Math.min(100, Math.round((Number(v) || 0) * 10000) / 10000));
   const other = k === "save" ? "wants" : "save", fixedK = ["needs","wants","save"].find(x => x !== k && x !== other);
-  sp[k] = Math.min(v, 100 - sp[fixedK]); sp[other] = 100 - sp[fixedK] - sp[k];
+  sp[k] = Math.min(v, 100 - sp[fixedK]); sp[other] = Math.round((100 - sp[fixedK] - sp[k]) * 10000) / 10000;
+  const inc = S.settings.income || 0;
   // 화면 숫자만 바로 갱신 (입력 중 포커스 유지), 저장은 잠깐 뒤에
-  ["needs","wants","save"].forEach(x => document.querySelectorAll(`[data-split="${x}"]`).forEach(el => { if (el !== document.activeElement || final) el.value = sp[x]; }));
+  ["needs","wants","save"].forEach(x => {
+    document.querySelectorAll(`[data-split="${x}"]`).forEach(el => { if (el !== document.activeElement || final) el.value = el.type === "range" ? sp[x] : fp(sp[x]); });
+    document.querySelectorAll(`[data-splitamt="${x}"]`).forEach(el => { if (el !== document.activeElement || final) el.value = fmtInput(Math.round(inc * sp[x] / 100)); });
+  });
   clearTimeout(splitTimer); splitTimer = setTimeout(() => { saveSettings(); if (final) render(); }, final ? 0 : 400);
 }
 // 실수령액: 입력하는 즉시 저장 (아이폰에서 칸을 벗어나지 않고 앱을 닫아도 남도록)
@@ -1648,12 +1653,14 @@ document.addEventListener("input", e => {
   if (el.matches(".num[inputmode=numeric]") && el.id !== "m-amt" || el.id === "m-amt" || el.id === "ob-inc") { const v = fmtInput(el.value); if (v !== el.value) el.value = v; }
   if (el.classList.contains("calc-in") && el.tagName === "INPUT" && el.type !== "checkbox") onCalcInput(false);
   if (el.dataset && el.dataset.split) { setSplit(el.dataset.split, el.value, false); return; }
+  if (el.dataset && el.dataset.splitamt) { const inc = S.settings.income || 0; if (!inc) return; const v = fmtInput(el.value); if (v !== el.value) el.value = v; setSplit(el.dataset.splitamt, parseAmt(el.value) / inc * 100, false); return; }
   if (el.id === "inc") { if (S.incBase === undefined) S.incBase = S.settings.income || 0; clearTimeout(incTimer); const v = parseAmt(el.value); incTimer = setTimeout(() => { S.settings.income = v; saveSettings(); }, 500); }
 });
 document.addEventListener("change", async e => {
   const el = e.target;
   if (el.id === "inc") { clearTimeout(incTimer); setIncome(parseAmt(el.value), true); }
   if (el.dataset && el.dataset.split) { setSplit(el.dataset.split, el.value, true); return; }
+  if (el.dataset && el.dataset.splitamt) { const inc = S.settings.income || 0; if (!inc) { toast("먼저 월 실수령액을 입력해 주세요"); el.value = ""; return; } setSplit(el.dataset.splitamt, parseAmt(el.value) / inc * 100, true); return; }
   if (el.classList.contains("budget-in")) { const c = S.settings.cats.find(x=>x.id===el.dataset.cat); if (c) { c.budget = parseAmt(el.value); clearTimeout(budgetTimer); budgetTimer = setTimeout(async()=>{ render(); await saveSettings(); }, 300); } }
   if (el.classList.contains("card-limit")) { const c = S.settings.cards.find(x=>x.id===el.dataset.card); if (c) { c.limit = parseAmt(el.value); await saveSettings(); } }
   if (el.classList.contains("calc-in") && (el.tagName === "SELECT" || el.type === "checkbox")) { onCalcInput(true); return; }

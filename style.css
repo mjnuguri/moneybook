@@ -409,3 +409,6 @@ svg text{fill:var(--muted);font-size:10px;font-family:var(--f-num)}
 @media (max-width:560px){.split-ed{grid-template-columns:1fr}}
 .split-in input{width:84px;min-width:84px;padding:8px 10px;-moz-appearance:textfield;appearance:textfield}
 .split-in input::-webkit-inner-spin-button,.split-in input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.split-amt{display:flex;align-items:center;gap:4px}
+.split-amt input{width:100%;max-width:150px;padding:7px 10px;font-weight:600;text-align:right}
+.split-amt span{font-size:13px;color:var(--muted)}
