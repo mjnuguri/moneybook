@@ -20,6 +20,8 @@ const PRESETS = {
   tight:   { name:"빠듯한 달",     needs:60, wants:30, save:10, desc:"고정비가 클 때, 저축은 10%부터" },
 };
 // 직접 정하기: S.settings.split = {needs, wants, save}
+// 모아둔 돈(목돈·다른 통장)에서 나간 저축: 이번 달 월급 계산에서 빼요
+const POOL = "모아둔 돈";
 const fp = n => String(Math.round((Number(n) || 0) * 10) / 10); // 비율 표시 (소수 첫째 자리)
 const presetOf = st => st.preset === "custom" && st.split ? { name:"직접 정하기", ...st.split } : (PRESETS[st.preset] || PRESETS.basic);
 const DEFAULT_CATS = [
@@ -175,15 +177,16 @@ const S = { view:"home", month:ymKey(new Date()), settings:null, monthDoc:{tx:[]
 const catById = id => (S.settings?.cats || []).find(c => c.id === id) || INCOME_CATS.find(c => c.id === id) || {id, name:"미분류", group:"living"};
 function plan(){
   const st = S.settings, p = presetOf(st), inc = st.income || 0;
-  const fixedSum = st.fixed.reduce((a,f)=>a+f.amount,0);
+  const fixedSum = st.fixed.filter(f => f.src !== "pool").reduce((a,f)=>a+f.amount,0);
   const needs = inc * p.needs/100, wants = inc * p.wants/100, save = inc * p.save/100;
   return { p, inc, fixedSum, needs, wants, save, slack: needs - fixedSum };
 }
 function totals(txs){
-  const t = {in:0,out:0,save:0,fixed:0,living:0,byCat:{}};
+  const t = {in:0,out:0,save:0,pool:0,fixed:0,living:0,byCat:{}};
   for (const x of txs){
     if (x.type === "in") { t.in += x.amt; continue; }
     const g = catById(x.cat).group;
+    if (x.method === POOL) { t.pool += x.amt; t.byCat[x.cat] = (t.byCat[x.cat]||0) + x.amt; continue; }
     if (g === "save") t.save += x.amt; else { t.out += x.amt; t[g] = (t[g]||0) + x.amt; }
     t.byCat[x.cat] = (t.byCat[x.cat]||0) + x.amt;
   }
@@ -259,7 +262,7 @@ function viewHome(){
         <div class="trio">
           <div><span class="label">수입</span><span class="num c-in">${won(t.in)}</span></div>
           <div><span class="label">지출</span><span class="num c-out">${won(t.out)}</span></div>
-          <div><span class="label">저축</span><span class="num c-save">${won(t.save)}</span></div>
+          <div><span class="label">저축</span><span class="num c-save">${won(t.save)}</span>${t.pool?`<span class="note">+ 모아둔 돈에서 ${man(t.pool)}원</span>`:""}</div>
         </div>
       </div>
       <div class="daily">
@@ -414,15 +417,16 @@ function viewPlan(){
     </section>
 
     <section class="sheet">
-      <h2>고정비 <small>매달 나가는 돈 · 합계 <b class="num">${won(pl.fixedSum)}</b></small></h2>
+      <h2>고정비 <small>매달 나가는 돈 · 합계 <b class="num">${won(pl.fixedSum)}</b>${st.fixed.some(f=>f.src==="pool")?` · 모아둔 돈에서 ${won(st.fixed.filter(f=>f.src==="pool").reduce((a,f)=>a+f.amount,0))} 별도`:""}</small></h2>
       <div class="tablewrap"><table><thead><tr><th>항목</th><th>카테고리</th><th class="n">출금일</th><th class="n">금액</th><th></th></tr></thead><tbody>
-      ${st.fixed.map(f=>`<tr><td>${esc(f.name)}</td><td>${esc(catById(f.cat).name)}</td><td class="n num">${f.day}일</td><td class="n num">${won(f.amount)}</td><td class="n"><button class="btn sm danger" data-delfixed="${esc(f.id)}">삭제</button></td></tr>`).join("") || `<tr><td colspan="5" class="note">월세, 통신비, 보험, 구독처럼 매달 같은 돈을 등록하세요.</td></tr>`}
+      ${st.fixed.map(f=>`<tr><td>${esc(f.name)}${f.src==="pool"?` <span class="pill">모아둔 돈에서</span>`:""}</td><td>${esc(catById(f.cat).name)}</td><td class="n num">${f.day}일</td><td class="n num">${won(f.amount)}</td><td class="n"><button class="btn sm danger" data-delfixed="${esc(f.id)}">삭제</button></td></tr>`).join("") || `<tr><td colspan="5" class="note">월세, 통신비, 보험, 구독처럼 매달 같은 돈을 등록하세요.</td></tr>`}
       </tbody></table></div>
       <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr));margin-top:12px;align-items:end">
         <div class="field"><label class="label" for="fx-name">항목</label><input id="fx-name" placeholder="예: 휴대폰 요금"></div>
         <div class="field"><label class="label" for="fx-cat">카테고리</label><select id="fx-cat">${st.cats.filter(c=>c.group!=="living").map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</select></div>
         <div class="field"><label class="label" for="fx-day">출금일</label><input id="fx-day" inputmode="numeric" placeholder="25"></div>
         <div class="field"><label class="label" for="fx-amt">금액</label><input id="fx-amt" class="num" inputmode="numeric" placeholder="55,000"></div>
+        <div class="field"><label class="label" for="fx-src">어디서 나가나요</label><select id="fx-src"><option value="">이번 달 월급에서</option><option value="pool">모아둔 돈에서</option></select></div>
         <button class="btn" data-act="addFixed">추가</button>
       </div>
     </section>
@@ -585,7 +589,7 @@ const CALCS = [
   { key:"assets", group:"flow", title:"내 자산·적금", desc:"통장·예금·적금 잔액과 만기, 목돈 정리", link:"asset", status: () => { const L = S.settings.assets || []; return L.length ? `${man(L.reduce((a, x) => a + (x.bal || 0), 0))}원` : "계좌 등록"; } },
   { key:"workpay", group:"flow", title:"근무·급여", desc:"여러 근무처 스케줄과 실수령", link:"work", status: () => { const ps = (S.settings.work && S.settings.work.jobs || []).length ? monthPays(S.month) : []; return ps.length ? `이번 달 ${man(ps.reduce((a, x) => a + x.p.net, 0))}원` : "근무처 등록"; } },
   { key:"recurring", group:"flow", title:"정기지출", desc:"매달 빠지는 돈과 구독 점검",
-    status: () => `월 ${man(S.settings.fixed.reduce((a, f) => a + f.amount, 0))}원 · ${S.settings.fixed.length}건`,
+    status: () => `월 ${man(S.settings.fixed.filter(f => f.src !== "pool").reduce((a, f) => a + f.amount, 0))}원 · ${S.settings.fixed.length}건`,
     fields: () => [],
     compute(){
       const fx = S.settings.fixed, total = fx.reduce((a, f) => a + f.amount, 0), inc = S.settings.income || 0;
@@ -782,7 +786,7 @@ const CALCS = [
       const top = Object.entries(byCat).sort((a, b) => b[1] - a[1]).slice(0, 3);
       const TYPE = { food:"외식·배달 할인형", cafe:"카페·편의점 할인형", trans:"대중교통·주유 할인형", shop:"온라인쇼핑 적립형", home:"마트·생활 할인형", fun:"OTT·문화 할인형", health:"병원·약국 할인형", gift:"포인트 적립형", etc:"전 가맹점 적립형" };
       const byMethod = {}; tx.filter(x => x.type !== "in").forEach(x => byMethod[x.method || "미지정"] = (byMethod[x.method || "미지정"] || 0) + x.amt / n);
-      const fixedSum = S.settings.fixed.reduce((a, f) => a + f.amount, 0), living = livingBudget();
+      const fixedSum = S.settings.fixed.filter(f => f.src !== "pool").reduce((a, f) => a + f.amount, 0), living = livingBudget();
       const threshold = v.gross * R.cardThresholdRate / 12;
       return `<h3 class="calc-sub" style="margin-top:0">통장 4개로 나누기</h3>`
         + H.kv([
@@ -919,7 +923,7 @@ function buildContext(focus){
   const summarize = mk => {
     const txs = monthTx(mk), t = totals(txs), byCat = {};
     txs.filter(x => x.type !== "in").forEach(x => { const n = catById(x.cat).name; byCat[n] = (byCat[n] || 0) + x.amt; });
-    return { 월: mk, 수입: t.in, 지출: t.out, 고정비지출: t.fixed || 0, 생활비지출: t.living || 0, 저축: t.save, 카테고리별: byCat, 건수: txs.length };
+    return { 월: mk, 수입: t.in, 지출: t.out, 고정비지출: t.fixed || 0, 생활비지출: t.living || 0, 저축: t.save, 모아둔돈에서저축: t.pool, 카테고리별: byCat, 건수: txs.length };
   };
   const cur = monthTx(now);
   const byCard = {}; cur.filter(x => x.type !== "in").forEach(x => byCard[x.method || "미지정"] = (byCard[x.method || "미지정"] || 0) + x.amt);
@@ -1428,8 +1432,9 @@ function renderModal(){
     <div class="seg">${[["out","지출"],["in","수입"],["save","저축"]].map(([k,l])=>`<button data-mtype="${k}" aria-pressed="${M.type===k}">${l}</button>`).join("")}</div>
     <input id="m-amt" class="amt-input" inputmode="numeric" placeholder="0원" value="${M.amt?M.amt.toLocaleString("ko-KR"):""}" aria-label="금액">
     <div class="chips" role="group" aria-label="카테고리">${cats.map(c=>`<button data-mcat="${esc(c.id)}" aria-pressed="${M.cat===c.id}">${esc(c.name)}</button>`).join("")}</div>
+    ${M.type==="save" ? `<div class="field"><span class="label">어디서 모은 돈인가요</span><div class="seg">${[["pay","이번 달 월급에서"],["pool","모아둔 돈에서"]].map(([k,l])=>`<button type="button" data-act="msrc" data-v="${k}" aria-pressed="${(M.method===POOL)===(k==="pool")}">${l}</button>`).join("")}</div>${M.method===POOL?`<span class="note">이번 달 수입·잔액·저축률 계산에서는 빠지고, 저축 기록으로만 남아요.</span>`:""}</div>` : ""}
     <div class="grid g2"><div class="field"><label class="label" for="m-date">날짜</label><input id="m-date" type="date" value="${esc(M.d)}"><span id="m-datehint">${M.id ? "" : dateHint(M.d)}</span></div>
-    <div class="field"><label class="label" for="m-method">${M.type==="in"?"받은 곳":"결제 카드·수단"}</label><select id="m-method">${[...new Set([...methods(), ...(M.method?[M.method]:[])])].map(x=>`<option ${x===M.method?"selected":""}>${x}</option>`).join("")}</select></div></div>
+    ${M.method===POOL ? `<div class="field"><span class="label">출금</span><input type="hidden" id="m-method" value="${POOL}"><span class="note" style="padding:10px 0">모아둔 돈(목돈 통장)</span></div></div>` : `<div class="field"><label class="label" for="m-method">${M.type==="in"?"받은 곳":"결제 카드·수단"}</label><select id="m-method">${[...new Set([...methods(), ...(M.method?[M.method]:[])])].map(x=>`<option ${x===M.method?"selected":""}>${x}</option>`).join("")}</select></div></div>`}
     <div class="field"><label class="label" for="m-memo">메모</label><input id="m-memo" placeholder="예: 점심 김치찌개" value="${esc(M.memo)}"></div>
     <div class="row" style="justify-content:space-between">${M.id?`<button class="btn danger" data-act="delTx">삭제</button>`:"<span></span>"}<button class="btn primary" data-act="saveTx" style="min-width:120px">저장</button></div>
   </div></div>`;
@@ -1485,7 +1490,10 @@ document.addEventListener("click", async e => {
   if (d.nav) { S.view = d.nav; if (d.nav === "tools") S.calc = null; S.confirmReset = false; render(); window.scrollTo(0,0); return; }
   if (d.mon) { const [y,m] = S.month.split("-").map(Number); S.month = ymKey(new Date(y, m-1+Number(d.mon), 1)); subscribeMonth(); return; }
   if (d.edit) { const x = S.monthDoc.tx.find(t=>t.id===d.edit); if (x) openModal({...x, type: x.type==="in"?"in":(catById(x.cat).group==="save"?"save":"out")}); return; }
-  if (d.mtype) { readModal(); M.type = d.mtype; renderModal(); return; }
+  if (d.mtype) { readModal(); M.type = d.mtype;
+    if (M.type !== "save" && M.method === POOL) M.method = S.lastMethod || methods()[0];
+    if (M.type === "save" && !M.id && S.lastSaveSrc === "pool") M.method = POOL;
+    renderModal(); return; }
   if (d.mcat) { readModal(); M.cat = d.mcat; renderModal(); return; }
   if (d.preset) { if (d.preset === "custom" && !S.settings.split) { const p = presetOf(S.settings); S.settings.split = { needs:p.needs, wants:p.wants, save:p.save }; } S.settings.preset = d.preset; render(); await saveSettings(); return; }
   if (d.bf) { S.bookFilter = d.bf; render(); return; }
@@ -1513,6 +1521,7 @@ document.addEventListener("click", async e => {
     case "aiBudget": aiAsk("이번 달 예산을 넘었거나 80% 넘게 쓴 카테고리를 보고, 남은 기간 동안 어떻게 쓰면 예산을 맞출 수 있는지 구체적인 금액으로 알려줘. 다음 달 예산 조정이 필요하면 그것도 제안해줘.", "chat"); break;
     case "calcAsk": { const def = CALCS.find(c => c.key === S.calc); AI.focus = S.calc; aiAsk(`'${def ? def.title : "계산기"}' 계산 결과를 내 가계부 상황에 맞게 해석하고, 다음에 할 일을 알려줘.`, "chat", S.calc); break; }
     case "close": M = null; renderModal(); break;
+    case "msrc": readModal(); M.method = d.v === "pool" ? POOL : (S.lastMethod || methods()[0]); renderModal(); break;
     case "mToday": { const i = $("#m-date"); if (i) i.value = today(); S.lastDate = null; const h = $("#m-datehint"); if (h) h.innerHTML = ""; break; }
     case "closeBg": if (e.target === b) { M = null; renderModal(); } break;
     case "saveTx": {
@@ -1522,6 +1531,7 @@ document.addEventListener("click", async e => {
       const rec = { id: M.id || uid(), ts: M.ts || Date.now(), type: M.type === "in" ? "in" : "out", cat: M.cat, amt: M.amt, d: M.d, memo: M.memo, method: M.method, sample: !!(old && old.sample), deleted:false, ...(M.fixedId?{fixedId:M.fixedId}:{}) };
       if (rec.type === "out") S.lastMethod = rec.method;
       if (!old) S.lastDate = { d: rec.d, at: Date.now() };
+      if (M.type === "save") S.lastSaveSrc = rec.method === POOL ? "pool" : "pay";
       const targetMonth = rec.d.slice(0,7);
       M = null; renderModal(); putTx([rec]);
       toast(targetMonth===S.month ? "저장했어요" : `${Number(targetMonth.slice(5))}월 장부에 저장했어요`);
@@ -1531,13 +1541,13 @@ document.addEventListener("click", async e => {
     case "applyFixed": {
       const [y,m] = S.month.split("-"), last = new Date(+y, +m, 0).getDate();
       const pend = S.settings.fixed.filter(f => !S.monthDoc.tx.some(x => x.fixedId === f.id));
-      putTx(pend.map(f => ({ id:uid(), ts:Date.now(), type:"out", cat:f.cat, amt:f.amount, d:`${y}-${m}-${pad(Math.min(f.day,last))}`, memo:f.name, method:"계좌이체", fixedId:f.id, sample:false, deleted:false })));
+      putTx(pend.map(f => ({ id:uid(), ts:Date.now(), type:"out", cat:f.cat, amt:f.amount, d:`${y}-${m}-${pad(Math.min(f.day,last))}`, memo:f.name, method: f.src === "pool" ? POOL : "계좌이체", fixedId:f.id, sample:false, deleted:false })));
       toast(`고정비 ${pend.length}건을 기록했어요`); break;
     }
     case "addFixed": {
       const name = $("#fx-name").value.trim().slice(0,40), amount = parseAmt($("#fx-amt").value), day = Math.min(31, Math.max(1, parseAmt($("#fx-day").value) || 1));
       if (!name || !amount) { toast("항목 이름과 금액을 입력해 주세요"); return; }
-      S.settings.fixed.push({ id:uid(), name, amount, day, cat: $("#fx-cat").value }); render(); await saveSettings(); break;
+      S.settings.fixed.push({ id:uid(), name, amount, day, cat: $("#fx-cat").value, ...($("#fx-src").value === "pool" ? { src:"pool" } : {}) }); render(); await saveSettings(); break;
     }
     case "autoBudget": {
       const wants = plan().wants; if (!wants) { toast("먼저 월 실수령액을 입력해 주세요"); return; }
