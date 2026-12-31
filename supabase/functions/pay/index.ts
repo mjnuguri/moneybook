@@ -74,6 +74,7 @@ async function receive(user: string, b: Any): Promise<string> {
 
 async function settle(user: string, { source, raw, p, settings, cats, method, otp, row, done }: Any): Promise<string> {
   sweep(user);
+  if (!raw) { await done("ignored", "연결 시험 성공 · ▶로 눌러서 빈 글이 왔어요"); return "연결됐어요! 이제 결제하면 기록돼요"; }
 
   if (["ignore", "in", "out"].includes(p.kind)) { await done("ignored", otp ? "인증번호예요" : p.why); return `기록 안 함: ${otp ? "인증번호예요" : p.why}`; }
   if (p.kind === "foreign" || p.kind === "unknown") { await done("check", p.why); return `확인 필요: ${p.why}`; }
