@@ -43,3 +43,20 @@ grant select, insert, update, delete on public.pay_inbox to service_role;
 -- 서버 함수가 거래를 넣고 고칠 수 있게
 grant select, insert, update on public.transactions to service_role;
 grant select on public.settings to service_role;
+
+-- 티머니(교통카드): 탈 때마다 기록하고 잔액을 따라가요
+alter table public.pay_inbox add column if not exists transit boolean not null default false;
+alter table public.pay_inbox add column if not exists balance bigint;
+create table if not exists public.pay_transit (
+  user_id    uuid primary key references auth.users(id) on delete cascade,
+  active     boolean not null default true,        -- 켜져 있으면 카드로 한 티머니 충전은 지출로 넣지 않아요
+  balance    bigint check (balance >= 0),
+  how        text not null default '',             -- real(알림의 잔액) | calc(요금을 빼서 계산) | manual(직접 입력)
+  low        bigint not null default 3000 check (low >= 0),
+  updated_at timestamptz not null default now()
+);
+alter table public.pay_transit enable row level security;
+drop policy if exists "own transit" on public.pay_transit;
+create policy "own transit" on public.pay_transit for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+revoke all on public.pay_transit from anon, authenticated;
+grant select, insert, update, delete on public.pay_transit to authenticated, service_role;

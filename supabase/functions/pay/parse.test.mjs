@@ -1,5 +1,5 @@
 // 카드사·은행·페이 글 모양 시험. 실행: node supabase/functions/pay/parse.test.mjs
-import { parsePay, parseWallet, matchCard, sameShop } from "./parse.js";
+import { parsePay, parseWallet, matchCard, sameShop, parseTransit, parseWalletNote, isTransitCard, isTransitCharge } from "./parse.js";
 const now = { y: 2026, m: 12, d: 31 };
 const T = [
   // [글, 종류, 금액, 가맹점, 날짜(뒤 5자리), 카드사]
@@ -61,4 +61,31 @@ eq("카드 하나", matchCard(cards, "KB국민카드", ""), "생활비 국민카
 eq("카드 둘 중 신용", matchCard(cards, "신한카드", "5,500원 일시불"), "신한 Deep");
 eq("카드 둘 못 가림", matchCard(cards, "신한카드", "승인"), null);
 eq("같은 가게", sameShop("스타벅스강남", "스타벅스"), true);
-console.log(bad ? `${bad}개 틀림` : `모두 통과 (글 ${T.length}개 + 기타 9개)`); process.exit(bad ? 1 : 0);
+const R = [   // [글, 종류, 금액, 잔액, 이름] — 실제 티머니 알림을 받기 전이라 여러 모양을 넣어 둬요
+  ["티머니\n₩1,550 지하철\n새로운 잔액은 ₩8,450입니다.", "ride", 1550, 8450, "지하철"],
+  ["티머니\n버스 ₩1,500\n잔액: ₩6,950", "ride", 1500, 6950, "버스"],
+  ["T-money\n₩1,550 for Train\nYour new balance is ₩8,450.", "ride", 1550, 8450, "지하철"],
+  ["티머니\n1,400원 결제\n잔액 7,050원", "ride", 1400, 7050, ""],
+  ["티머니\n이동 진행 중\n잔액은 ₩8,450입니다.", "balance", 0, 8450],
+  ["티머니\nTrip in Progress", "none", 0, null],
+  ["티머니\n새로운 잔액은 ₩8,450입니다.", "balance", 0, 8450],
+  ["티머니\n₩10,000 충전됨\n새로운 잔액은 ₩18,450입니다.", "charge", 10000, 18450],
+  ["모바일티머니\n10,000원 충전 완료", "charge", 10000, null],
+  ["티머니\nGS25 역삼점 ₩3,200\n잔액 ₩5,250", "ride", 3200, 5250, "GS25 역삼점"],
+  ["티머니\n₩16,000 GS25\n새로운 잔액은 ₩2,750입니다.", "ride", 16000, 2750, "GS25"],
+  ["티머니\n잔액 부족", "none", 0, null],
+];
+for (const [text, kind, amt, bal, shop] of R) { const r = parseTransit(text, now), nm = "티머니 " + JSON.stringify(text); eq(nm + " 종류", r.kind, kind); eq(nm + " 금액", r.amt, amt); eq(nm + " 잔액", r.balance, bal); if (shop !== undefined) eq(nm + " 이름", r.merchant, shop); }
+const W = [
+  [{ title: "현대카드 M", subtitle: "GS25", body: "₩12,000" }, "pay", 12000, "GS25"],
+  [{ title: "현대카드", subtitle: "", body: "스타벅스에서 ₩5,500 결제" }, "pay", 5500, "스타벅스"],
+  [{ title: "스타벅스", subtitle: "", body: "₩5,500 현대카드" }, "pay", 5500, "스타벅스"],
+  [{ title: "현대카드", subtitle: "티머니", body: "₩10,000" }, "pay", 10000, "티머니"],
+  [{ title: "현대카드", subtitle: "GS25 환불", body: "₩12,000" }, "cancel", 12000, "GS25"],
+  [{ title: "현대카드", subtitle: "APPLE", body: "US$12.99" }, "foreign", 0, "APPLE"],
+  [{ title: "현대카드", subtitle: "", body: "카드를 사용할 준비가 되었습니다" }, "ignore", 0, ""],
+];
+for (const [x, kind, amt, shop] of W) { const r = parseWalletNote(x, now), nm = "지갑 알림 " + JSON.stringify(x); eq(nm + " 종류", r.kind, kind); eq(nm + " 금액", r.amt, amt); eq(nm + " 가맹점", r.merchant, shop); }
+eq("티머니 카드", isTransitCard("티머니"), true); eq("현대카드는 아님", isTransitCard("현대카드 티머니"), false); eq("티머니GO는 아님", isTransitCard("티머니GO"), false);
+eq("충전", isTransitCharge("티머니 충전"), true); eq("모바일티머니", isTransitCharge("모바일 티머니"), true); eq("택시는 지출", isTransitCharge("티머니택시"), false); eq("GO는 지출", isTransitCharge("티머니GO"), false);
+console.log(bad ? `${bad}개 틀림` : `모두 통과 (글 ${T.length}개 + 티머니 ${R.length}개 + 지갑 ${W.length}개 + 기타 16개)`); process.exit(bad ? 1 : 0);

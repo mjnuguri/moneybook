@@ -1,10 +1,10 @@
 // Money📖 결제 자동 기록 — 아이폰 단축어가 보낸 결제 알림·문자·Apple Pay 거래를 가계부에 넣어요.
-// - 단축어: POST { key, text } 또는 { key, amount, merchant, card } → 결과를 한 줄 글로 돌려줘요
+// - 단축어: POST { key, text } · { key, title, subtitle, body }(지갑 앱 알림) · { key, amount, merchant, card }(Apple Pay 탭) → 결과를 한 줄 글로 돌려줘요
 // - 앱(로그인): POST { op: "status" | "key_new" | "key_del" | "test" }
 // 배포: npx supabase@2 functions deploy pay --project-ref qydxvhydponohecpkfks --use-api --no-verify-jwt
 /// <reference path="./types.d.ts" />
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { matchCard, normalize, parsePay, parseWallet, sameShop } from "./parse.js";
+import { isTransitCard, isTransitCharge, matchCard, normalize, parsePay, parseTransit, parseWallet, parseWalletNote, sameShop } from "./parse.js";
 import "./importer.js";   // 앱의 importer.js 복사본 (가맹점 → 카테고리 규칙). 앱 쪽을 고치면 같이 복사해요
 
 // deno-lint-ignore no-explicit-any
@@ -24,14 +24,25 @@ const MAX_PER_DAY = 200;
 const sweep = (user: string) => EdgeRuntime.waitUntil(Promise.resolve(admin.from("pay_inbox").delete().eq("user_id", user).lt("at", new Date(Date.now() - 30 * 864e5).toISOString())).then(() => {}));
 
 function read(b: Any) {
-  const now = seoul();
+  const now = seoul(), str = (x: Any) => x == null ? "" : String(x);
+  if (b.title !== undefined || b.subtitle !== undefined || b.body !== undefined) {
+    const f = { title: str(b.title), subtitle: str(b.subtitle), body: str(b.body) }, raw = normalize([f.title, f.subtitle, f.body].filter(Boolean).join("\n")).slice(0, 500);
+    const transit = isTransitCard(f.title) || (!f.title && isTransitCard(raw.split("\n")[0]));
+    return { source: "note", raw, transit, p: (transit ? parseTransit(raw, now) : parseWalletNote(f, now)) as Any, cardText: raw };
+  }
+  if ((b.amount !== undefined || b.merchant !== undefined) && isTransitCard(str(b.card))) {
+    const w: Any = parseWallet({ amount: b.amount, merchant: b.merchant, card: b.card }, now);
+    return { source: "wallet", raw: [b.card, b.merchant, b.amount].filter(Boolean).map(String).join("\n").slice(0, 500), transit: true, cardText: str(b.card),
+      p: { ...w, balance: null, kind: w.kind === "pay" ? "ride" : "none", why: "티머니 요금이 함께 오지 않았어요" } as Any };
+  }
   if (b.amount !== undefined || b.merchant !== undefined) {
     const raw = [b.merchant, b.amount, b.card].filter(Boolean).map(String).join(" · ").slice(0, 500);
-    return { source: "wallet", raw, p: parseWallet({ amount: b.amount, merchant: b.merchant, card: b.card }, now) as Any, cardText: String(b.card || "") };
+    return { source: "wallet", raw, transit: false, p: parseWallet({ amount: b.amount, merchant: b.merchant, card: b.card }, now) as Any, cardText: String(b.card || "") };
   }
   const t = typeof b.text === "string" ? b.text : b.text == null ? "" : Object.values(b.text).filter((x) => typeof x === "string").join("\n");
   const raw = normalize(t).slice(0, 500);
-  return { source: "text", raw, p: parsePay(raw, now) as Any, cardText: raw };
+  const transit = isTransitCard(raw.split("\n")[0]) && !/인증\s?번호|\(광고\)|\[광고\]/.test(raw);
+  return { source: "text", raw, transit, p: (transit ? parseTransit(raw, now) : parsePay(raw, now)) as Any, cardText: raw };
 }
 
 async function aiCategory(merchant: string, cats: Any[]): Promise<string | null> {
@@ -51,13 +62,13 @@ async function aiCategory(merchant: string, cats: Any[]): Promise<string | null>
 async function receive(user: string, b: Any): Promise<string> {
   const { count } = await admin.from("pay_inbox").select("id", { count: "exact", head: true }).eq("user_id", user).gte("at", new Date(Date.now() - 864e5).toISOString());
   if ((count || 0) >= MAX_PER_DAY) return "오늘 받을 수 있는 결제 수를 넘었어요";
-  const { source, raw, p, cardText } = read(b);
+  const { source, raw, transit, p, cardText } = read(b);
   const settings: Any = must(await admin.from("settings").select("data").eq("user_id", user).maybeSingle())?.data || {};
-  const cats: Any[] = settings.cats || [], method = matchCard(settings.cards, p.issuer, cardText) || p.issuer || (source === "wallet" ? cardText.slice(0, 24) : "");
+  const cats: Any[] = settings.cats || [], method = transit ? ((settings.cards || []).find((c: Any) => /티머니|t-?money/i.test(c.name))?.name || "티머니") : matchCard(settings.cards, p.issuer, cardText) || p.issuer || (source === "wallet" ? cardText.slice(0, 24) : "");
   const otp = p.kind === "ignore" && p.why === "otp";
-  const row: Any = must(await admin.from("pay_inbox").insert({ user_id: user, source, raw: otp ? "(인증번호 글이라 저장하지 않았어요)" : raw, amt: p.amt || 0, merchant: p.merchant || "", d: p.d, hm: p.hm, method }).select().single());
+  const row: Any = must(await admin.from("pay_inbox").insert({ user_id: user, source, raw: otp ? "(인증번호 글이라 저장하지 않았어요)" : raw, amt: p.amt || 0, merchant: p.merchant || "", d: p.d, hm: p.hm, method, transit, balance: p.balance ?? null }).select().single());
   const done = async (status: string, why: string, tx_id: string | null = null) => { must(await admin.from("pay_inbox").update({ status, why, tx_id }).eq("id", row.id).select("id")); };
-  try { return await settle(user, { source, raw, p, cardText, settings, cats, method, otp, row, done }); }
+  try { return await (transit ? settleTransit : settle)(user, { source, raw, p, cardText, settings, cats, method, otp, row, done }); }
   catch (e) { await done("check", "기록하다가 오류가 났어요. 직접 확인해 주세요").catch(() => {}); throw e; }
 }
 
@@ -71,6 +82,7 @@ async function settle(user: string, { source, raw, p, settings, cats, method, ot
   const isCancel = p.kind === "cancel";
   const near: Any[] = must(await admin.from("pay_inbox").select("*").eq("user_id", user).eq("amt", p.amt).lt("id", row.id).gte("at", new Date(Date.now() - 10 * 6e4).toISOString()).in("status", isCancel ? ["new", "cancelled"] : ["new", "saved"]).order("id", { ascending: false })) || [];
   const same = near.find((x: Any) => {
+    if (x.transit) return false;
     const xCancel = /취소|환불/.test(x.raw); if (xCancel !== isCancel) return false;
     const age = Date.now() - Date.parse(x.at);
     if (x.hm && p.hm && x.source === source) { if (x.hm !== p.hm) return false; return x.raw === raw || sameShop(x.merchant, p.merchant) || !x.merchant || !p.merchant; }
@@ -88,6 +100,15 @@ async function settle(user: string, { source, raw, p, settings, cats, method, ot
     must(await admin.from("transactions").update({ deleted: true }).eq("id", hit.id).eq("user_id", user).select("id"));
     await done("cancelled", "취소된 결제라 기록을 지웠어요", hit.id);
     return `취소 반영: ${hit.memo || "결제"} ${won(p.amt)}`;
+  }
+
+  // 티머니를 탈 때마다 적고 있으면, 카드로 한 충전은 지출이 아니라 잔액으로만 더해요
+  if (isTransitCharge(p.merchant)) {
+    const T: Any = must(await admin.from("pay_transit").select("*").eq("user_id", user).maybeSingle());
+    if (T?.active) {
+      must(await admin.from("pay_inbox").update({ transit: true }).eq("id", row.id).select("id"));
+      return await settleTransit(user, { source, raw, p: { ...p, kind: "charge", balance: null }, settings, cats, method, row, done });
+    }
   }
 
   // 등록해 둔 고정비(구독료 등)면 고정비로 기록해서 '고정비 한 번에 기록'과 겹치지 않게
@@ -116,6 +137,59 @@ async function settle(user: string, { source, raw, p, settings, cats, method, ot
     } catch (e) { console.error("ai", String(e).slice(0, 200)); }
   })());
   return `기록했어요: ${p.merchant || "결제"} ${won(p.amt)}`;
+}
+
+const TRANSIT_KINDS = ["saved", "charged", "new"];
+async function settleTransit(user: string, { source, raw, p, cats, method, row, done }: Any): Promise<string> {
+  sweep(user);
+  if (p.kind === "none") { await done("ignored", p.why); return `기록 안 함: ${p.why}`; }
+  const T: Any = must(await admin.from("pay_transit").select("*").eq("user_id", user).maybeSingle());
+  const prev: number | null = T?.balance ?? null, real: number | null = p.balance ?? null, low = T?.low ?? 3000;
+  const setBalance = async (v: number | null, how: string) => {
+    const b = v === null ? null : Math.max(0, v);
+    must(await admin.from("pay_transit").upsert({ user_id: user, active: T?.active ?? true, low, balance: b, how: b === null ? "" : how, updated_at: new Date().toISOString() }).select("user_id"));
+    return b === null ? "" : ` · 잔액 ${won(b)}${b < low ? " · 충전이 필요해요" : ""}`;
+  };
+  const recent: Any[] = must(await admin.from("pay_inbox").select("*").eq("user_id", user).eq("transit", true).lt("id", row.id).gte("at", new Date(Date.now() - 3 * 36e5).toISOString()).in("status", TRANSIT_KINDS).order("id", { ascending: false })) || [];
+  const age = (x: Any) => Date.now() - Date.parse(x.at), isCharge = (x: Any) => x.status === "charged" || (x.status === "new" && /충전|top.?up/i.test(x.raw + x.merchant)) || (x.status === "new" && !/티머니|t-?money/i.test(String(x.raw).split("\n")[0]));
+
+  let kind = p.kind, amt = p.amt || 0, why = "";
+  if (kind === "refund") { if (real !== null) await setBalance(real, "real"); await done("check", "티머니 환불이에요. 원래 기록을 확인해 주세요"); return "확인 필요: 티머니 환불"; }
+  // 요금 없이 잔액만 온 알림: 지난 잔액과 견줘서 요금을 알아내요
+  if (!amt && real !== null) {
+    const diff = prev === null ? 0 : prev - real;
+    if (kind === "charge" ? diff >= 0 : diff === 0) { const tail = await setBalance(real, "real"); await done("ignored", prev === null ? "잔액만 저장했어요" : "요금이 그대로라 잔액만 확인했어요"); return `티머니${tail}`; }
+    kind = diff < 0 ? "charge" : "ride"; amt = Math.abs(diff); why = kind === "ride" ? "잔액 차이로 계산한 요금이에요" : "잔액 차이로 계산한 충전이에요";
+  }
+
+  const dup = recent.find((x: Any) => {
+    if (Number(x.amt) !== amt || isCharge(x) !== (kind === "charge")) return false;
+    if (kind === "charge") return x.balance != null && real !== null ? Number(x.balance) === real : age(x) < 10 * 6e4 && (x.source !== source || x.raw === raw || !!x.balance !== !!real);
+    if (x.balance != null && real !== null) return Number(x.balance) === real;
+    return x.raw === raw ? age(x) < 9e4 : x.source !== source && age(x) < 3 * 6e4;
+  });
+  if (dup) { const tail = await setBalance(real ?? prev, real !== null ? "real" : T?.how || "calc"); await done("dup", "방금 기록한 것과 같아요", dup.tx_id); return `이미 기록했어요: 티머니 ${won(amt)}${tail}`; }
+
+  if (kind === "charge") {
+    must(await admin.from("pay_inbox").update({ amt, merchant: "티머니 충전" }).eq("id", row.id).select("id"));
+    const tail = await setBalance(real ?? (prev === null ? null : prev + amt), real !== null ? "real" : "calc");
+    await done("charged", why || "충전은 지출로 넣지 않고 탈 때 기록해요");
+    return `티머니 충전 ${won(amt)}${tail}`;
+  }
+
+  // 탈 때 잔액 차이로 먼저 적었는데 내릴 때 전체 요금이 온 경우: 새로 빠진 만큼만 적어요
+  if (p.amt && real !== null && prev !== null && prev - real >= 0 && prev - real < amt && recent.some((x: Any) => x.status === "saved" && String(x.why).startsWith("잔액 차이"))) {
+    amt = prev - real; why = "잔액 차이로 계산한 추가 요금이에요";
+    if (!amt) { const tail = await setBalance(real, "real"); await done("dup", "잔액 차이로 이미 기록했어요"); return `이미 기록했어요: 티머니${tail}`; }
+  }
+  if (!why && real !== null && prev !== null && T?.how === "real" && prev - real > amt) why = `그사이 못 받은 이용이 ${won(prev - real - amt)} 있을 수 있어요`;
+  const memo = p.merchant || "대중교통", ride = ["", "지하철", "버스", "택시"].includes(p.merchant), has = (c: Any) => c && cats.some((x: Any) => x.id === c) ? c : null;
+  const cat = (ride ? has("trans") : has(MBImport.categorize(p.merchant, "out", null))) || "etc", id = crypto.randomUUID();
+  must(await admin.from("transactions").insert({ id, user_id: user, d: p.d, type: "out", cat, amt, memo, method, fixed_id: null }).select("id"));
+  must(await admin.from("pay_inbox").update({ amt, merchant: memo }).eq("id", row.id).select("id"));
+  const tail = await setBalance(real ?? (prev === null ? null : prev - amt), real !== null ? "real" : "calc");
+  await done("saved", why, id);
+  return `티머니 ${memo} ${won(amt)}${tail}`;
 }
 
 Deno.serve(async (req) => {
@@ -147,7 +221,8 @@ Deno.serve(async (req) => {
     }
     if (b.op === "key_del") { must(await admin.from("pay_keys").delete().eq("user_id", user.id).select("user_id")); return json({ ok: true }); }
     if (b.op === "test") {   // 읽어 보기만 하고 저장하지 않아요
-      const { p, raw } = read({ text: String(b.text || "") });
+      const { p, raw, transit } = read({ text: String(b.text || "") });
+      if (transit) return json({ ...p, kind: p.kind === "none" ? "ignore" : p.kind, method: "티머니", cat: p.kind === "ride" ? "trans" : null });
       const settings: Any = must(await admin.from("settings").select("data").eq("user_id", user.id).maybeSingle())?.data || {};
       const c = p.merchant ? MBImport.categorize(p.merchant, "out", null) : null;
       return json({ ...p, method: matchCard(settings.cards, p.issuer, raw) || p.issuer || "", cat: c });

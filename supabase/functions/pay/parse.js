@@ -143,3 +143,42 @@ export function parseWallet({ amount, merchant, card }, now) {
 
 const mk = s => String(s || "").toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
 export function sameShop(a, b) { const x = mk(a), y = mk(b); return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 2 && (x.includes(y) || y.includes(x)))); }
+
+// ---------- 티머니(교통카드) ----------
+// 지갑 알림 모양(홍콩 교통카드 기준): 제목 "카드 이름", 부제목 "요금 + 지하철/버스", 본문 "새 잔액". 탑승 중이면 요금 없이 잔액만 와요.
+const TMONEY = /티머니|t-?\s?money/i;
+export const isTransitCard = s => TMONEY.test(String(s || "")) && !/티머니\s?(GO|고|택시|온다)|t-?money\s?go/i.test(String(s || "")) && !issuerOf(String(s || ""));
+// 카드로 티머니를 충전한 결제인지 (티머니GO·택시는 진짜 지출이라 빼요)
+export const isTransitCharge = m => /^(모바일)?(티머니|tmoney)(충전|교통카드|선불|애플페이|applepay|모바일)*$/i.test(String(m || "").replace(/[\s()\-_·]/g, ""));
+const MONEY = /(?:₩|KRW)\s?(\d[\d,]*)|(?<![\d,.])(\d{1,3}(?:,\d{3})+|\d+)\s?원/gi;
+
+export function parseTransit(raw, now) {
+  const t = normalize(raw), base = { ...dateOf("", now), amt: 0, balance: null, merchant: "", issuer: null };
+  let s = t.split("\n").filter((x, i) => !(i === 0 && isTransitCard(x) && !/\d/.test(x))).join("\n");
+  const B = s.match(/(?:잔액|잔고|balance)[^\d\n₩]{0,16}(?:₩|KRW)?\s?(\d[\d,]*)\s?원?/i) || s.match(/(?:₩|KRW)?\s?(\d[\d,]*)\s?원?\s?(?:남음|남았|remaining)/i);
+  if (B) { base.balance = n(B[1]); s = s.replace(B[0], "\n\u0004").replace(/\u0004\s?(입니다|이에요|예요|원)?[.!]?/g, ""); }
+  const m = [...s.matchAll(MONEY)].map(x => n(x[1] || x[2])).filter(v => v < 1e7);
+  if (m.length) base.amt = m[0];
+  if (/거절|실패|오류|부족|declined/i.test(s)) return { ...base, amt: 0, kind: "none", why: "결제되지 않았어요" };
+  if (/충전|top.?up|reload|added/i.test(s)) return base.amt || base.balance !== null ? { ...base, kind: "charge" } : { ...base, kind: "none", why: "충전 금액이 없어요" };
+  if (/환불|취소|refund/i.test(s)) return { ...base, kind: "refund" };
+  base.merchant = /지하철|전철|도시철도|train|subway|metro/i.test(s) ? "지하철" : /버스|\bbus\b/i.test(s) ? "버스" : /택시|taxi/i.test(s) ? "택시"
+    : clean(s.replace(MONEY, " ").replace(TMONEY, " ").replace(/교통\s?카드|대중\s?교통|에서|(이용|사용|결제|승인)(했|하였|되었|됐)?[^\s\n]*|요금|운임|완료|탑승|승차|하차|진행\s?중|새로?운?\s?|your|new|is|for|at|trip in progress|transit/gi, " "));
+  if (!/[가-힣A-Za-z]{2}/.test(base.merchant)) base.merchant = "";
+  if (base.amt) return { ...base, kind: "ride" };
+  if (base.balance !== null) return { ...base, kind: "balance" };
+  return { ...base, kind: "none", why: /진행\s?중|in progress/i.test(t) ? "이동 중이라 요금이 아직 없어요" : "요금과 잔액이 없어요" };
+}
+
+// 지갑 앱 알림(신용·체크카드): 제목 카드, 부제목·본문에 가맹점과 금액. 제목이 가맹점이고 본문이 "금액 + 카드"인 모양도 있어요
+export function parseWalletNote({ title, subtitle, body }, now) {
+  const T = normalize(title), rest = normalize([subtitle, body].filter(Boolean).join("\n")), all = T + "\n" + rest;
+  const base = { ...dateOf("", now), amt: 0, merchant: "", issuer: issuerOf(all) };
+  if (/거절|실패|declined|pending/i.test(rest)) return { ...base, kind: "ignore", why: "승인되지 않은 결제예요" };
+  const fx = rest.match(/(?:USD|JPY|EUR|CNY|GBP|HKD|TWD|THB|VND|US\$|\$|€|£|¥)\s?\d[\d,.]*/i), won = [...rest.matchAll(MONEY)][0];
+  if (!fx && !won) return { ...base, kind: "ignore", why: "결제 금액이 없는 지갑 알림이에요" };
+  const hit = won ? won[0] : fx[0], left = rest.replace(hit, "\n").split("\n").map(x => clean(x.replace(/에서\s*$|\bat\b|(결제|사용|승인|환불|취소)(됨|했[^\s]*|되[^\s]*|완료)?|refund(ed)?/gi, " "))).filter(x => /[가-힣A-Za-z]/.test(x));
+  const cardInRest = !issuerOf(T) && left.some(x => issuerOf(x) || /\bwith\b|카드/i.test(x));
+  const r = parseWallet({ amount: hit.replace(/원$/, ""), merchant: cardInRest ? T : left[0] || "", card: all }, now);
+  return /환불|취소|refund/i.test(rest) && r.kind === "pay" ? { ...r, kind: "cancel" } : r;
+}

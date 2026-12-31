@@ -150,14 +150,14 @@ function subscribeRealtime(){
   if (D.channel) sb.removeChannel(D.channel);
   const f = "user_id=eq." + D.user.id;
   D.channel = sb.channel("mb-" + D.user.id)
-    .on("postgres_changes", { event:"*", schema:"public", table:"transactions", filter:f }, p => { if (p.new && p.new.id) { mergeRow(p.new); persist(); softRender(); if (S.view === "pay") payLoad(); } })
+    .on("postgres_changes", { event:"*", schema:"public", table:"transactions", filter:f }, p => { if (p.new && p.new.id) { mergeRow(p.new); persist(); softRender(); if (S.view === "pay" || PAY.transit?.active) payLoad(); } })
     .on("postgres_changes", { event:"*", schema:"public", table:"settings", filter:f }, p => { if (p.new && p.new.data && !D.queue.settings) { S.settings = Object.assign(defaultSettings(), p.new.data); persist(); softRender(); } })
     .subscribe();
 }
 function onLogin(user){
   if (D.user && D.user.id === user.id) return;
   if (D.owner && D.owner !== user.id) { // someone else used this device before: start clean
-    LS.clear(); S.settings = null; D.tx = {}; D.queue = { tx:[], settings:false }; D.lastPull = null; Object.assign(PAY, { st:null, rows:[], text:"", res:null, err:"" });
+    LS.clear(); S.settings = null; D.tx = {}; D.queue = { tx:[], settings:false }; D.lastPull = null; Object.assign(PAY, { st:null, rows:[], text:"", res:null, err:"", transit:null });
   } else if (D.mode === "local" || !D.owner) { // bring this device's offline records into the account
     D.queue.tx = Object.keys(D.tx);
   }
@@ -167,7 +167,7 @@ function onLogin(user){
 async function signOut(){
   try { if (D.channel) sb.removeChannel(D.channel); await sb.auth.signOut(); } catch(e) {}
   LS.clear(); S.settings = null; D.tx = {}; D.queue = { tx:[], settings:false }; D.lastPull = null; D.owner = null; D.user = null; D.mode = null;
-  Object.assign(PAY, { st:null, rows:[], text:"", res:null, err:"" }); render();
+  Object.assign(PAY, { st:null, rows:[], text:"", res:null, err:"", transit:null }); render();
 }
 
 // ---------- state ----------
@@ -303,6 +303,7 @@ function viewHome(){
     ${budgetAlertCard(t)}
     ${fixedCard()}
     ${(S.settings.work && S.settings.work.jobs && S.settings.work.jobs.length) ? (() => { const ps = monthPays(S.month); const net = ps.reduce((a, x) => a + x.p.net, 0), min = ps.reduce((a, x) => a + x.p.minutes, 0); return `<button class="ai-entry" data-nav="work"><span class="ai-orb sm" style="background:linear-gradient(140deg,var(--in),#0B7A60)">⏱</span><span><b>이번 달 근무 예상 실수령 ${won(net)}</b><span class="note">${hm(min)} · 근무처 ${ps.filter(x => x.p.minutes).length}곳</span></span><span class="chev">›</span></button>`; })() : ""}
+    ${transitCard(true)}
     ${assetHomeCard()}
     ${sb && D.user ? `<button class="ai-entry" data-nav="ai"><span class="ai-orb sm">✦</span><span><b>AI 비서에게 물어보기</b><span class="note">"이번 달 돈 어디서 샜어?" · 월간 리포트</span></span><span class="chev">›</span></button>` : ""}
     ${payCheckN() ? `<div class="notice row" style="justify-content:space-between"><span>자동으로 넣지 못한 결제가 ${payCheckN()}건 있어요.</span><button class="btn sm" data-nav="pay">확인하기</button></div>`:""}
@@ -1742,6 +1743,8 @@ document.addEventListener("click", async e => {
     case "payOff": payOff(); break;
     case "payTry": payTry(); break;
     case "payReload": payLoad(true); break;
+    case "trSave": transitSave(true); break;
+    case "trOff": if (confirm("티머니 기록을 끌까요?\n끄면 카드로 한 충전을 다시 지출로 적어요. 단축어의 지갑 자동화도 꺼 주세요.")) transitSave(false); break;
     case "syncNow": pull(); flush(); break;
     case "exportCsv": {
       const rows = [["날짜","구분","카테고리","금액","결제수단","메모"]].concat([...S.monthDoc.tx].sort((a,b)=>a.d.localeCompare(b.d)).map(x=>[x.d, x.type==="in"?"수입":GROUP_LABEL[catById(x.cat).group], catById(x.cat).name, x.amt, x.method||"", x.memo||""]));
@@ -1913,8 +1916,8 @@ function boot(){
 }
 // ---------- 결제 자동 기록 (아이폰 단축어 → supabase/functions/pay) ----------
 const PAY_URL = (CFG.supabaseUrl || "") + "/functions/v1/pay";
-const PAY = { tab:"push", st:null, rows:[], busy:false, err:"", text:"", res:null };
-const PAY_ST = { saved:["기록했어요","ok"], cancelled:["취소 반영","ok"], dup:["중복","mut"], check:["확인 필요","near"], ignored:["기록 안 함","mut"], new:["처리 중","mut"] };
+const PAY = { tab:"push", st:null, rows:[], busy:false, err:"", text:"", res:null, transit:null };
+const PAY_ST = { saved:["기록했어요","ok"], cancelled:["취소 반영","ok"], charged:["충전","ok"], dup:["중복","mut"], check:["확인 필요","near"], ignored:["기록 안 함","mut"], new:["처리 중","mut"] };
 const payCheckN = () => PAY.rows.filter(x => x.status === "check").length;
 async function payCall(body){
   const { data } = await sb.auth.getSession();
@@ -1924,11 +1927,11 @@ async function payCall(body){
 async function payLoad(say){
   if (!sb || !D.user || !navigator.onLine) return;
   try {
-    const [st, q] = await Promise.all([payCall({ op:"status" }), sb.from("pay_inbox").select("*").order("id", { ascending:false }).limit(40)]);
-    if (q.error) throw q.error;
-    const before = JSON.stringify([PAY.st, PAY.rows]); PAY.st = st; PAY.rows = q.data || []; PAY.err = "";
+    const [st, q, t] = await Promise.all([payCall({ op:"status" }), sb.from("pay_inbox").select("*").order("id", { ascending:false }).limit(40), sb.from("pay_transit").select("*").maybeSingle()]);
+    if (q.error || t.error) throw q.error || t.error;
+    const before = JSON.stringify([PAY.st, PAY.rows, PAY.transit]); PAY.st = st; PAY.transit = t.data || null; PAY.rows = q.data || []; PAY.err = "";
     if (!st.has) LS.set("payKey", "");
-    if (before !== JSON.stringify([PAY.st, PAY.rows]) || say) softRender();
+    if (before !== JSON.stringify([PAY.st, PAY.rows, PAY.transit]) || say) softRender();
     if (say) toast("새로 불러왔어요");
   } catch (e) { PAY.err = e.message || "불러오지 못했어요"; if (S.view === "pay") softRender(); }
 }
@@ -1966,13 +1969,45 @@ async function payRemove(id){
   const { error } = await sb.from("pay_inbox").delete().eq("id", id); if (error) { toast("지우지 못했어요"); return; }
   PAY.rows = PAY.rows.filter(x => String(x.id) !== String(id)); render();
 }
+// ---------- 티머니 잔액 ----------
+const TR_HOW = { real:"알림에 적힌 잔액", calc:"요금을 빼서 계산한 잔액", manual:"직접 넣은 잔액" };
+function transitCard(home){
+  const t = PAY.transit; if (!t || !t.active) return "";
+  const has = t.balance !== null && t.balance !== undefined, low = has && Number(t.balance) < Number(t.low);
+  const at = new Date(t.updated_at).toLocaleString("ko-KR", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" });
+  const spent = S.monthDoc.tx.filter(x => x.type === "out" && /티머니|t-?money/i.test(x.method || "")).reduce((a, x) => a + x.amt, 0);
+  const inner = `<span class="tr-top"><b>티머니 잔액</b>${low ? `<span class="paybadge near">충전 필요</span>` : ""}</span><span class="tr-bal num">${has ? won(Number(t.balance)) : "아직 몰라요"}</span><span class="note">${has ? `${at} · ${TR_HOW[t.how] || ""}` : "한 번 타거나 잔액을 넣으면 보여요"}${spent ? ` · ${Number(S.month.slice(5))}월에 ${won(spent)} 썼어요` : ""}</span>`;
+  return home ? `<button class="sheet trcard" data-nav="pay">${inner}</button>` : `<div class="trcard">${inner}</div>`;
+}
+async function transitSave(on){
+  if (!sb || !D.user) return;
+  const old = PAY.transit || {}, bv = $("#trBal")?.value.trim() || "", lv = $("#trLow")?.value.trim() || "";
+  const row = { user_id:D.user.id, active:on, low: lv ? parseAmt(lv) : Number(old.low ?? 3000) };
+  if (on && bv) { const n = parseAmt(bv); if (n !== Number(old.balance)) Object.assign(row, { balance:n, how:"manual", updated_at:new Date().toISOString() }); }
+  const { data, error } = await sb.from("pay_transit").upsert(row).select().single();
+  if (error) { toast("저장하지 못했어요. 다시 해 주세요"); return; }
+  document.activeElement?.blur?.(); PAY.transit = data; toast(on ? "저장했어요" : "티머니 기록을 껐어요"); render();
+}
+function transitPanel(){
+  const t = PAY.transit, on = !!t?.active;
+  return `<section class="sheet grid" id="tmoney"><h2>티머니</h2>${transitCard(false)}
+    <p class="note" style="margin:0">${on ? "탈 때마다 요금을 적고 잔액을 맞춰요. 카드로 충전한 돈은 두 번 세지 않게 지출에서 빼요." : "켜 두면 탈 때마다 요금을 적고 남은 잔액을 보여줘요. 지금 잔액을 넣고 시작하세요."}</p>
+    <div class="grid g2"><div class="field"><label class="label" for="trBal">지금 잔액</label><input id="trBal" inputmode="numeric" placeholder="예: 8,450" value="${t && t.balance != null ? Number(t.balance).toLocaleString("ko-KR") : ""}"></div>
+      <div class="field"><label class="label" for="trLow">이 금액보다 적으면 알려주기</label><input id="trLow" inputmode="numeric" value="${Number(t?.low ?? 3000).toLocaleString("ko-KR")}"></div></div>
+    <div class="row"><button class="btn ${on ? "" : "primary"}" data-act="trSave">${on ? "저장" : "티머니 기록 켜기"}</button>${on ? `<button class="btn danger" data-act="trOff">끄기</button>` : ""}</div></section>`;
+}
 const PAY_TRIG = {
-  push: { name:"카드 앱 알림", note:"iOS 27 이상 · 온라인 결제도 돼요", steps:[
+  push: { name:"카드 앱", note:"iOS 27 이상 · 온라인 결제도 돼요", steps:[
     "아이폰 <b>단축어</b> 앱을 열고 <b>자동화</b>에서 <b>+</b>를 눌러요.",
     "<b>알림</b>을 고르고, 쓰는 카드·은행·페이 앱을 골라요. 필터는 비워 두세요.",
     "<b>즉시 실행</b>을 골라요. 그래야 매번 묻지 않아요."],
     tip:"아이폰의 Face ID 잠금을 건 앱이나 미리보기를 끈 앱은 알림 내용이 넘어오지 않아요." },
-  sms: { name:"카드 문자", note:"iOS 26 이하에서도 돼요", steps:[
+  note: { name:"지갑·티머니", note:"iOS 27 이상 · 티머니와 Apple Pay 카드를 함께 받아요", steps:[
+    "먼저 <b>설정 → 알림 → 지갑</b>에서 알림을 켜요. <b>지갑</b> 앱에서 티머니 카드의 <b>⋯</b>를 눌러 알림이 켜져 있는지도 봐요.",
+    "<b>단축어</b> 앱의 <b>자동화</b>에서 <b>+</b>를 누르고 <b>알림</b>을 골라요. 앱은 <b>지갑</b>만 골라요.",
+    "<b>즉시 실행</b>을 골라요. 그래야 매번 묻지 않아요."],
+    tip:"요금이 부제목에 따로 올 수 있어서 세 칸을 나눠 넣어요. 카드 앱용 자동화와는 따로 하나 더 만들어 주세요." },
+  sms: { name:"문자", note:"iOS 26 이하에서도 돼요", steps:[
     "아이폰 <b>단축어</b> 앱을 열고 <b>자동화</b>에서 <b>+</b>를 눌러요.",
     "<b>메시지</b>를 고르고, <b>메시지 포함 내용</b>에 <b>승인</b>이라고 적어요.",
     "<b>즉시 실행</b>을 골라요. 그래야 매번 묻지 않아요."],
@@ -1991,6 +2026,7 @@ function viewPay(){
   const f = (k, v) => `<tr><td><code>${k}</code></td><td>${v}</td></tr>`;
   const fields = PAY.tab === "wallet"
     ? f("key", "복사한 키") + f("amount", "단축어 입력 → 한 번 더 눌러 <b>금액</b>") + f("merchant", "단축어 입력 → 한 번 더 눌러 <b>판매자</b>") + f("card", "단축어 입력 → 한 번 더 눌러 <b>카드</b>")
+    : PAY.tab === "note" ? f("key", "복사한 키") + f("title", "단축어 입력 → 한 번 더 눌러 <b>제목</b>") + f("subtitle", "단축어 입력 → 한 번 더 눌러 <b>부제목</b>") + f("body", "단축어 입력 → 한 번 더 눌러 <b>본문</b>")
     : f("key", "복사한 키") + f("text", "<b>단축어 입력</b> (그대로)");
   const r = PAY.res;
   return `${back}
@@ -2005,7 +2041,7 @@ function viewPay(){
       <div class="row"><button class="btn ${st?.has ? "" : "primary"}" data-act="payKey" ${PAY.busy || !st ? "disabled" : ""}>${st?.has ? "새 키 만들기" : "키 만들기"}</button>${st?.has ? `<button class="btn danger" data-act="payOff">연결 끊기</button>` : ""}</div>
     </section>
     <section class="sheet grid"><h2>2. 단축어 만들기 <small>처음 한 번만</small></h2>
-      <div class="seg">${Object.entries(PAY_TRIG).map(([k, x]) => `<button data-paytab="${k}" aria-pressed="${PAY.tab === k}">${x.name}</button>`).join("")}</div>
+      <div class="seg paytabs">${Object.entries(PAY_TRIG).map(([k, x]) => `<button data-paytab="${k}" aria-pressed="${PAY.tab === k}">${x.name}</button>`).join("")}</div>
       <p class="note" style="margin:0">${T.note}</p>
       <ol class="paysteps">${T.steps.map(x => `<li>${x}</li>`).join("")}
         <li>동작에서 <b>URL 콘텐츠 가져오기</b>를 찾아 넣고, URL에 위에서 복사한 <b>주소</b>를 붙여넣어요.</li>
@@ -2016,11 +2052,12 @@ function viewPay(){
       </ol>
       <p class="note" style="margin:0">${T.tip}</p>
     </section>
+    ${transitPanel()}
     <section class="sheet grid"><h2>최근 받은 결제 <small><button class="btn sm" data-act="payReload">새로고침</button></small></h2>
       ${PAY.rows.length ? `<div class="payrows">${PAY.rows.map(x => { const [l, c] = PAY_ST[x.status] || [x.status, "mut"]; const can = ["check", "ignored"].includes(x.status) && !/^\(인증번호/.test(x.raw);
         return `<div class="payrow"><div class="payrow-top"><b>${esc(x.merchant || (x.amt > 0 ? "가맹점 없음" : "받은 글"))}</b>${x.amt > 0 ? `<span class="num">${won(x.amt)}</span>` : ""}<span class="paybadge ${c}">${l}</span></div>
           <div class="note">${when(x.at)}${x.method ? " · " + esc(x.method) : ""}${x.why ? " · " + esc(x.why) : ""}</div>
-          ${x.status !== "saved" && x.raw ? `<div class="payraw">${esc(x.raw)}</div>` : ""}
+          ${(x.status !== "saved" || x.why) && x.raw ? `<div class="payraw">${esc(x.raw)}</div>` : ""}
           ${can ? `<div class="row"><button class="btn sm" data-payadd="${x.id}">직접 기록하기</button><button class="btn sm" data-paydel="${x.id}">지우기</button></div>` : ""}</div>`; }).join("")}</div>
         <p class="note" style="margin:0">받은 글은 30일 뒤에 지워져요. 인증번호가 든 글은 저장하지 않아요.</p>`
       : `<div class="empty"><strong>아직 받은 결제가 없어요</strong>단축어를 만든 뒤 결제하면 여기에 떠요. 안 뜨면 아직 연결되지 않은 거예요.</div>`}
@@ -2029,7 +2066,7 @@ function viewPay(){
       <p class="note" style="margin:0">전에 받은 결제 문자나 알림을 붙여넣으면 어떻게 읽는지 보여줘요.</p>
       <textarea id="payText" rows="4" placeholder="예: 신한카드(1234)승인 5,500원(일시불)12/31 09:10 스타벅스">${esc(PAY.text)}</textarea>
       <button class="btn" data-act="payTry" style="justify-self:start">읽어 보기</button>
-      ${r ? `<div class="payrow"><div class="payrow-top"><b>${r.kind === "pay" ? "이렇게 기록돼요" : r.kind === "cancel" ? "취소로 읽었어요" : ["foreign", "unknown"].includes(r.kind) ? "직접 확인이 필요해요" : "기록하지 않아요"}</b></div><div class="note">${[r.amt ? won(r.amt) : "", r.merchant, r.cat ? catById(r.cat).name : "", r.method, r.d, r.why === "otp" ? "인증번호예요" : r.why].filter(Boolean).map(esc).join(" · ")}</div></div>` : ""}
+      ${r ? `<div class="payrow"><div class="payrow-top"><b>${r.kind === "pay" ? "이렇게 기록돼요" : r.kind === "ride" ? "티머니 이용으로 기록돼요" : r.kind === "charge" ? "티머니 충전으로 읽었어요" : r.kind === "balance" ? "티머니 잔액만 읽었어요" : r.kind === "cancel" ? "취소로 읽었어요" : ["foreign", "unknown"].includes(r.kind) ? "직접 확인이 필요해요" : "기록하지 않아요"}</b></div><div class="note">${[r.amt ? won(r.amt) : "", r.merchant, r.cat ? catById(r.cat).name : "", r.method, r.balance != null ? "잔액 " + won(r.balance) : "", r.d, r.why === "otp" ? "인증번호예요" : r.why].filter(Boolean).map(esc).join(" · ")}</div></div>` : ""}
     </section>
     <section class="sheet"><h2>알아두세요</h2><ul class="paytips">
       <li>카드 이름에 카드사 이름을 넣어 두면(예: 신한 체크) 결제한 카드도 맞춰 적어요. <button class="linkbtn" data-nav="settings">내 카드 고치기</button></li>
