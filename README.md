@@ -40,6 +40,7 @@ Chrome을 쓴다면 주소창 오른쪽의 설치 아이콘을 눌러도 돼요.
 
 카드 앱 알림(iOS 27 이상)·카드 문자·Apple Pay를 단축어 자동화가 `supabase/functions/pay`로 보내면 가계부에 적혀요. 연결 방법은 앱의 **설정 → 결제 자동 기록**에 있어요.
 
+- 배달·택시 앱을 열 때 알림: 단축어가 `{key, app}`을 보내면 이번 주 몇 번째인지와 오늘 쓸 수 있는 돈을 알려요(`opens.js`, `pay_opens`)
 - 기록 알림: 웹 푸시(`push.ts`, `pay_push_subs`). 비밀값 `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`
 - 티머니: 지갑 앱 알림의 제목·부제목·본문을 받아 탈 때마다 적고 잔액을 맞춰요 (`pay_transit`). 켜져 있으면 카드로 한 충전은 지출에서 빼요
 - 표: `supabase/pay.sql` (`pay_keys`는 키의 해시만, `pay_inbox`는 최근 받은 글 30일)

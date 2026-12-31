@@ -436,4 +436,4 @@ svg text{fill:var(--muted);font-size:10px;font-family:var(--f-num)}
 button.trcard { border:0; font:inherit; color:inherit; cursor:pointer; }
 .tr-top { display:flex; align-items:center; justify-content:space-between; }
 .tr-bal { font-size:24px; font-weight:700; }
-.paytabs button { white-space:nowrap; padding-inline:4px; font-size:14px; min-width:0; }
+.paytabs button { white-space:nowrap; padding-inline:2px; font-size:13px; letter-spacing:-.03em; min-width:0; }

@@ -76,3 +76,15 @@ drop policy if exists "own pay push" on public.pay_push_subs;
 create policy "own pay push" on public.pay_push_subs for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
 revoke all on public.pay_push_subs from anon, authenticated;
 grant select, insert, update, delete on public.pay_push_subs to authenticated, service_role;
+
+-- 배달·택시 앱을 연 기록 (이번 주 몇 번째인지 세는 용도, 60일 뒤 지움)
+create table if not exists public.pay_opens (
+  id      bigint generated always as identity primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  app     text not null check (char_length(app) between 1 and 20),
+  at      timestamptz not null default now()
+);
+create index if not exists pay_opens_user_at on public.pay_opens (user_id, app, at desc);
+alter table public.pay_opens enable row level security;
+revoke all on public.pay_opens from anon, authenticated;
+grant select, insert, delete on public.pay_opens to service_role;

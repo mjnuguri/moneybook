@@ -5,6 +5,7 @@
 /// <reference path="./types.d.ts" />
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { isTransitCard, isTransitCharge, matchCard, normalize, parsePay, parseTransit, parseWallet, parseWalletNote, sameShop } from "./parse.js";
+import { appOf, openText, spentOn, weekStart } from "./opens.js";
 import { push } from "./push.ts";
 import "./importer.js";   // 앱의 importer.js 복사본 (가맹점 → 카테고리 규칙). 앱 쪽을 고치면 같이 복사해요
 
@@ -82,16 +83,36 @@ async function receive(user: string, b: Any): Promise<string> {
 
 const left = (label: string, v: number) => v >= 0 ? `${label} ${won(v)} 남음` : `${label} ${won(-v)} 초과`;
 // 이번 달 생활비를 배터리처럼: "🔋 이번 달 생활비 104,500원 남음 52%" + 막대
-async function budget(user: string, settings: Any, month: string): Promise<{ list: Any[]; battery: string }> {
+async function budget(user: string, settings: Any, month: string): Promise<{ list: Any[]; battery: string; rest: number | null }> {
   const cats: Any[] = settings.cats || [], group = (c: string) => cats.find((k) => k.id === c)?.group || "living";
-  const list: Any[] = must(await admin.from("transactions").select("id,cat,amt,method").eq("user_id", user).eq("deleted", false).eq("type", "out").gte("d", month + "-01").lte("d", new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).toISOString().slice(0, 10))) || [];
+  const list: Any[] = must(await admin.from("transactions").select("id,cat,amt,method,memo").eq("user_id", user).eq("deleted", false).eq("type", "out").gte("d", month + "-01").lte("d", new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).toISOString().slice(0, 10))) || [];
   // 앱 홈의 '남은 생활비'와 같은 기준: 카테고리 예산 합계, 없으면 월급 배분의 생활비
   const wants = settings.preset === "custom" && settings.split ? settings.split.wants : settings.preset === "saver" ? 20 : 30;
   const total = cats.filter((c) => c.group === "living").reduce((a, c) => a + (c.budget || 0), 0) || Math.round((settings.income || 0) * (wants || 0) / 100);
-  if (!total) return { list, battery: "" };
+  if (!total) return { list, battery: "", rest: null };
   const rest = total - list.filter((t) => group(t.cat) === "living" && t.method !== "모아둔 돈").reduce((a, t) => a + Number(t.amt), 0);
   const pct = Math.max(0, Math.min(100, Math.floor(rest / total * 100))), n = rest > 0 ? Math.max(1, Math.round(pct / 10)) : 0;
-  return { list, battery: `${pct > 20 ? "🔋" : "🪫"} ${left("이번 달 생활비", rest)}${rest >= 0 ? ` ${pct}%` : ""}\n${"▰".repeat(n)}${"▱".repeat(10 - n)}` };
+  return { list, rest, battery: `${pct > 20 ? "🔋" : "🪫"} ${left("이번 달 생활비", rest)}${rest >= 0 ? ` ${pct}%` : ""}\n${"▰".repeat(n)}${"▱".repeat(10 - n)}` };
+}
+
+// 배달·택시 앱을 열었을 때: 이번 주 몇 번째인지와 오늘 쓸 수 있는 돈을 알려요 (가계부에는 아무것도 적지 않아요)
+const OPEN_GAP = 3 * 6e4;
+async function opened(user: string, raw: Any): Promise<string> {
+  const app = appOf(raw); if (!app) return "앱 이름이 비어 있어요. app 칸에 배민처럼 적어 주세요";
+  const last: Any = must(await admin.from("pay_opens").select("at").eq("user_id", user).eq("app", app.name).order("id", { ascending: false }).limit(1).maybeSingle());
+  if (last && Date.now() - Date.parse(last.at) < OPEN_GAP) return "방금 알려줬어요";   // 결제하러 다른 앱에 다녀온 경우
+  must(await admin.from("pay_opens").insert({ user_id: user, app: app.name }).select("id"));
+  EdgeRuntime.waitUntil(Promise.resolve(admin.from("pay_opens").delete().eq("user_id", user).lt("at", new Date(Date.now() - 60 * 864e5).toISOString())).then(() => {}));
+  const t = seoul(), month = `${t.y}-${String(t.m).padStart(2, "0")}`;
+  const [week, set] = await Promise.all([
+    admin.from("pay_opens").select("id", { count: "exact", head: true }).eq("user_id", user).eq("app", app.name).gte("at", weekStart().toISOString()),
+    admin.from("settings").select("data").eq("user_id", user).maybeSingle(),
+  ]);
+  if (week.error) throw new Error(week.error.message);
+  const { list, rest } = await budget(user, (must(set) as Any)?.data || {}, month), used = list.filter((x) => spentOn(app.kind, x.memo));
+  const msg = openText({ name: app.name, kind: app.kind, count: week.count || 1, rest, days: new Date(Date.UTC(t.y, t.m, 0)).getUTCDate() - t.d + 1, uses: used.length, spent: used.reduce((a, x) => a + Number(x.amt), 0) });
+  const sent = await push(admin, user, { ...msg, url: "./", tag: "app-open" });
+  return sent ? msg.title : "알림을 받을 기기가 없어요. MONEY에서 기록 알림을 켜 주세요";
 }
 
 // 기록한 결과를 폰 알림으로: 무엇을 얼마 적었는지와 남은 예산
@@ -252,7 +273,7 @@ Deno.serve(async (req) => {
     if (!k) return say("키가 맞지 않아요. MONEY 설정에서 키를 다시 복사해 주세요", 401);
     try {
       await admin.from("pay_keys").update({ last_used: new Date().toISOString() }).eq("user_id", k.user_id);
-      return say(await receive(k.user_id, b));
+      return say(b.app !== undefined ? await opened(k.user_id, b.app) : await receive(k.user_id, b));
     } catch (e) { console.error("receive", String(e).slice(0, 300)); return say("MONEY에 기록하지 못했어요. 앱에서 확인해 주세요", 500); }
   }
 

@@ -1921,7 +1921,7 @@ function boot(){
 }
 // ---------- 결제 자동 기록 (아이폰 단축어 → supabase/functions/pay) ----------
 const PAY_URL = (CFG.supabaseUrl || "") + "/functions/v1/pay";
-const PAY = { tab:"wallet", st:null, rows:[], busy:false, err:"", text:"", res:null, transit:null, pushOn:false };
+const PAY = { tab:"push", st:null, rows:[], busy:false, err:"", text:"", res:null, transit:null, pushOn:false };
 const PAY_ST = { saved:["기록했어요","ok"], cancelled:["취소 반영","ok"], charged:["충전","ok"], dup:["중복","mut"], check:["확인 필요","near"], ignored:["기록 안 함","mut"], new:["처리 중","mut"] };
 const payCheckN = () => PAY.rows.filter(x => x.status === "check").length;
 async function payCall(body){
@@ -2050,13 +2050,14 @@ function transitPanel(){
       <div class="field"><label class="label" for="trLow">이 금액보다 적으면 알려주기</label><input id="trLow" inputmode="numeric" value="${Number(t?.low ?? 3000).toLocaleString("ko-KR")}"></div></div>
     <div class="row"><button class="btn ${on ? "" : "primary"}" data-act="trSave">${on ? "저장" : "티머니 기록 켜기"}</button>${on ? `<button class="btn danger" data-act="trOff">끄기</button>` : ""}</div></section>`;
 }
+const PAY_OPEN = ["배민", "쿠팡이츠", "카카오T"];
 const PAY_TRIG = {
   push: { name:"카드 앱", note:"iOS 27 이상 · 온라인 결제도 돼요", steps:[
     "아이폰 <b>단축어</b> 앱에서 <b>+ → 편집 → 자동화</b>를 눌러요.",
     "<b>알림</b>을 고르고, 쓰는 카드·은행·페이 앱을 골라요. 필터는 비워 두세요.",
     "'수신할 때' 옆의 <b>›</b>를 눌러 <b>자동화</b>가 켜져 있는지 봐요."],
     tip:"아이폰의 Face ID 잠금을 건 앱이나 미리보기를 끈 앱은 알림 내용이 넘어오지 않아요." },
-  note: { name:"지갑·티머니", note:"iOS 27 이상 · 티머니와 Apple Pay 카드를 함께 받아요", steps:[
+  note: { name:"지갑", note:"iOS 27 이상 · 티머니와 Apple Pay 카드를 함께 받아요", steps:[
     "먼저 <b>설정 → 알림 → 지갑</b>에서 알림을 켜요. <b>지갑</b> 앱에서 티머니 카드의 <b>⋯</b>를 눌러 알림이 켜져 있는지도 봐요.",
     "<b>단축어</b> 앱에서 <b>+ → 편집 → 자동화 → 알림</b>을 고르고, 앱은 <b>지갑</b>만 골라요.",
     "'수신할 때' 옆의 <b>›</b>를 눌러 <b>자동화</b>를 켜요. 복제한 단축어는 꺼져 있으니 꼭 확인해요."],
@@ -2066,11 +2067,18 @@ const PAY_TRIG = {
     "<b>메시지</b>를 고르고, <b>메시지 포함 내용</b>에 <b>승인</b>이라고 적어요.",
     "<b>즉시 실행</b>을 골라요. 그래야 매번 묻지 않아요."],
     tip:"체크카드 문자에 '승인'이 없고 '출금'만 있으면, 같은 자동화를 '출금'으로 하나 더 만들어요." },
-  wallet: { name:"카드 댈 때", note:"매장에서 쓰는 Apple Pay는 이 방법이 먼저예요 · 티머니도 함께 골라요", steps:[
+  wallet: { name:"카드 댈 때", note:"지갑 알림으로 기록이 안 될 때만 쓰세요", steps:[
     "아이폰 <b>단축어</b> 앱에서 <b>+ → 편집 → 자동화</b>를 눌러요.",
     "<b>지갑</b>(또는 <b>거래</b>)을 고르고, 카드에서 <b>Apple Pay로 쓰는 카드</b>와 <b>티머니</b>를 모두 골라요. 카테고리는 <b>교통</b>까지 전부 켜요.",
     "'댈 때' 옆의 <b>›</b>를 눌러 <b>자동화</b>가 켜져 있는지 봐요."],
-    tip:"지갑 알림은 떴는데 기록이 없으면 이 방법을 써 보세요. 그래도 안 되면 <b>설정 → 셀룰러</b>에서 <b>지갑</b>과 <b>단축어</b>가 켜져 있는지 봐요. 같은 결제가 두 번 와도 보통 한 번만 적어요." },
+    tip:"먼저 지갑 단축어의 <b>자동화</b>가 켜져 있는지 봐요. 켰는데도 기록이 없으면 이 방법을 써 보세요. 그래도 안 되면 <b>설정 → 셀룰러</b>에서 <b>지갑</b>과 <b>단축어</b>가 켜져 있는지 봐요. 같은 결제가 두 번 와도 보통 한 번만 적어요." },
+  open: { name:"배달·택시", note:"배민·쿠팡이츠·카카오T를 열면 이번 주 몇 번째인지, 오늘 얼마 쓸 수 있는지 알려줘요", steps:[
+    "먼저 아래 <b>기록 알림</b>을 켜요. 알림은 MONEY가 보내요.",
+    "아이폰 <b>단축어</b> 앱에서 <b>+ → 편집 → 자동화 → 앱</b>을 눌러요.",
+    "<b>배달의민족</b> 하나만 고르고 <b>열릴 때</b>를 골라요. '닫힐 때'는 꺼 두세요.",
+    "옆의 <b>›</b>를 눌러 <b>자동화</b>는 켜고 <b>알리기</b>는 꺼요."],
+    done:"<b>▶</b>를 눌러 연결을 허용해요. MONEY 알림이 오면 끝이에요. 3분쯤 뒤에 앱을 직접 열어 확인해 보세요.",
+    tip:"쿠팡이츠와 카카오T는 이 단축어를 복제해서 <b>앱</b>과 <code>app</code> 칸만 바꿔요. 복제한 단축어는 자동화가 꺼져 있으니 꼭 켜 주세요. 3분 안에 다시 열면 세지 않고, 가계부에는 아무것도 적지 않아요." },
 };
 function viewPay(){
   const back = `<div class="top"><div><button class="back" data-nav="settings">‹ 설정</button><h1>결제 자동 기록</h1><div class="note">카드로 결제하면 가계부에 저절로 적혀요</div></div></div>`;
@@ -2078,7 +2086,8 @@ function viewPay(){
   const st = PAY.st, key = LS.get("payKey", ""), T = PAY_TRIG[PAY.tab], last = PAY.rows[0];
   const when = v => new Date(v).toLocaleString("ko-KR", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" });
   const f = (k, v) => `<tr><td><code>${k}</code></td><td>${v}</td></tr>`;
-  const fields = PAY.tab === "wallet"
+  const fields = PAY.tab === "open" ? f("key", "복사한 키") + f("app", `<b>${PAY_OPEN.join("</b>, <b>")}</b> 중 하나를 직접 적어요`)
+    : PAY.tab === "wallet"
     ? f("key", "복사한 키") + f("amount", "단축어 입력 → 한 번 더 눌러 유형을 <b>거래</b>로 → <b>금액</b>") + f("merchant", "단축어 입력 → 한 번 더 눌러 유형을 <b>거래</b>로 → <b>판매자</b>") + f("card", "단축어 입력 → 한 번 더 눌러 유형을 <b>거래</b>로 → <b>카드 또는 패스</b>")
     : PAY.tab === "note" ? f("key", "복사한 키") + f("title", "단축어 입력 → 한 번 더 눌러 유형을 <b>알림</b>으로 → <b>제목</b>") + f("subtitle", "단축어 입력 → 한 번 더 눌러 유형을 <b>알림</b>으로 → <b>부제목</b>") + f("body", "단축어 입력 → 한 번 더 눌러 유형을 <b>알림</b>으로 → <b>본문</b>")
     : f("key", "복사한 키") + f("text", "<b>단축어 입력</b> (그대로)");
@@ -2102,7 +2111,7 @@ function viewPay(){
         <li>그 동작을 펼쳐서 메소드는 <b>POST</b>, 본문 요청은 <b>JSON</b>으로 바꿔요.</li>
         <li><b>새로운 필드 추가 → 텍스트</b>로 아래 칸을 넣어요. 왼쪽 이름은 영어 소문자 그대로 적어요.
           <table class="payfields"><thead><tr><th>키 이름</th><th>넣을 것</th></tr></thead><tbody>${fields}</tbody></table></li>
-        <li><b>▶</b>를 한 번 눌러 연결을 허용해요. 아래에 '연결 성공'이 뜨면 끝이에요.</li>
+        <li>${T.done || "<b>▶</b>를 한 번 눌러 연결을 허용해요. 아래에 '연결 성공'이 뜨면 끝이에요."}</li>
       </ol>
       <p class="note" style="margin:0">${T.tip}</p>
     </section>
