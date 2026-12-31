@@ -162,9 +162,10 @@ function onLogin(user){
     D.queue.tx = Object.keys(D.tx);
   }
   D.user = user; D.owner = user.id; D.mode = "cloud"; S.authView = null; persist();
-  render(); subscribeRealtime(); pull(); payLoad();
+  render(); subscribeRealtime(); pull(); payLoad(); pushCheck(); openFromPush();
 }
 async function signOut(){
+  if (LS.get("payPush", false)) await pushDisable();
   try { if (D.channel) sb.removeChannel(D.channel); await sb.auth.signOut(); } catch(e) {}
   LS.clear(); S.settings = null; D.tx = {}; D.queue = { tx:[], settings:false }; D.lastPull = null; D.owner = null; D.user = null; D.mode = null;
   Object.assign(PAY, { st:null, rows:[], text:"", res:null, err:"", transit:null }); render();
@@ -1743,6 +1744,9 @@ document.addEventListener("click", async e => {
     case "payOff": payOff(); break;
     case "payTry": payTry(); break;
     case "payReload": payLoad(true); break;
+    case "pushOn": pushEnable(); break;
+    case "pushOff": await pushDisable(); toast("이 기기의 알림을 껐어요"); render(); break;
+    case "pushTest": try { const r = await payCall({ op:"push_test" }); toast(r.sent ? "시험 알림을 보냈어요" : "보낼 기기가 없어요. 껐다가 다시 켜 주세요"); } catch (e) { toast(e.message); } break;
     case "trSave": transitSave(true); break;
     case "trOff": if (confirm("티머니 기록을 끌까요?\n끄면 카드로 한 충전을 다시 지출로 적어요. 단축어의 지갑 자동화도 꺼 주세요.")) transitSave(false); break;
     case "syncNow": pull(); flush(); break;
@@ -1909,6 +1913,7 @@ function boot(){
     const hadController = !!navigator.serviceWorker.controller;
     let reloaded = false;
     navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadController && !reloaded && !M) { reloaded = true; location.reload(); } });
+    navigator.serviceWorker.addEventListener("message", e => { if (e.data?.type === "open") { openLink = e.data.search; openFromPush(); } });
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => {
       document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); });
     }).catch(() => {});
@@ -1916,7 +1921,7 @@ function boot(){
 }
 // ---------- 결제 자동 기록 (아이폰 단축어 → supabase/functions/pay) ----------
 const PAY_URL = (CFG.supabaseUrl || "") + "/functions/v1/pay";
-const PAY = { tab:"push", st:null, rows:[], busy:false, err:"", text:"", res:null, transit:null };
+const PAY = { tab:"push", st:null, rows:[], busy:false, err:"", text:"", res:null, transit:null, pushOn:false };
 const PAY_ST = { saved:["기록했어요","ok"], cancelled:["취소 반영","ok"], charged:["충전","ok"], dup:["중복","mut"], check:["확인 필요","near"], ignored:["기록 안 함","mut"], new:["처리 중","mut"] };
 const payCheckN = () => PAY.rows.filter(x => x.status === "check").length;
 async function payCall(body){
@@ -1969,6 +1974,55 @@ async function payRemove(id){
   const { error } = await sb.from("pay_inbox").delete().eq("id", id); if (error) { toast("지우지 못했어요"); return; }
   PAY.rows = PAY.rows.filter(x => String(x.id) !== String(id)); render();
 }
+// ---------- 기록 알림 (웹 푸시) ----------
+const VAPID_PUB = "BNPzJQvyLIXhNSgXdgIXIO0ikxrmkNyQ8J6PI_kW4MDafpnfcq5pFqYE6g53VbsQED4siqOXeWdXE0Ya9jo1-KY";
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isHomeApp = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushOK = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+async function pushSub(){ if (!pushOK()) return null; const reg = await navigator.serviceWorker.getRegistration(); return reg ? reg.pushManager.getSubscription() : null; }
+async function pushSave(sub){
+  const j = sub.toJSON();
+  const { error } = await sb.from("pay_push_subs").upsert({ user_id:D.user.id, endpoint:j.endpoint, p256dh:j.keys.p256dh, auth:j.keys.auth }, { onConflict:"endpoint" });
+  if (error) throw error;
+}
+async function pushCheck(){   // 켜 둔 기기인지 확인하고, 주소가 바뀌었으면 다시 저장
+  if (!sb || !D.user) return;
+  try { const sub = Notification.permission === "granted" ? await pushSub() : null; const on = !!sub && LS.get("payPush", false); if (on) await pushSave(sub); if (on !== PAY.pushOn) { PAY.pushOn = on; softRender(); } } catch (e) { /* 다음에 다시 */ }
+}
+async function pushEnable(){
+  if (isIOS() && !isHomeApp()) { toast("홈 화면에 추가한 MONEY에서 켜 주세요"); return; }
+  if (!pushOK()) { toast("이 브라우저는 알림을 지원하지 않아요"); return; }
+  if (await Notification.requestPermission() !== "granted") { toast("설정 → 알림 → Money에서 허용해 주세요"); return; }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const p = "=".repeat((4 - VAPID_PUB.length % 4) % 4), raw = Uint8Array.from([...atob((VAPID_PUB + p).replace(/-/g, "+").replace(/_/g, "/"))].map(c => c.charCodeAt(0)));
+    const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey:raw });
+    await pushSave(sub); LS.set("payPush", true); PAY.pushOn = true; render();
+    const r = await payCall({ op:"push_test" }); toast(r.sent ? "시험 알림을 보냈어요" : "켰지만 시험 알림을 못 보냈어요");
+  } catch (e) { toast("알림을 켜지 못했어요: " + (e.message || e)); }
+}
+async function pushDisable(){
+  try { const sub = await pushSub(); if (sub) { await sb.from("pay_push_subs").delete().eq("endpoint", sub.endpoint); await sub.unsubscribe(); } } catch (e) { /* 무시 */ }
+  LS.set("payPush", false); PAY.pushOn = false;
+}
+// 알림을 눌러 열었을 때: 그 기록을 바로 고치거나 지울 수 있게 띄워요
+let openLink = location.search;
+async function openFromPush(){
+  const q = new URLSearchParams(openLink || ""); if (!q.get("tx") && q.get("v") !== "pay") { openLink = ""; return; }
+  if (!sb || !D.user) return;
+  openLink = ""; if (location.search) history.replaceState(null, "", location.pathname);
+  if (q.get("v") === "pay") { S.view = "pay"; payLoad(); render(); window.scrollTo(0, 0); return; }
+  const id = q.get("tx"); let x = D.tx[id];
+  if (!x) { const { data } = await sb.from("transactions").select("*").eq("id", id).maybeSingle(); if (data) { mergeRow(data); persist(); softRender(); x = D.tx[id]; } }
+  if (!x || x.deleted) { toast("이미 지운 기록이에요"); return; }
+  openModal({ ...x, type: x.type === "in" ? "in" : (catById(x.cat).group === "save" ? "save" : "out") });
+}
+function pushPanel(){
+  const on = PAY.pushOn, need = isIOS() && !isHomeApp();
+  return `<section class="sheet grid"><h2>기록 알림 <small>${on ? "켜짐" : ""}</small></h2>
+    <p class="note" style="margin:0">${on ? "결제가 적히면 금액과 남은 예산을 바로 알려줘요. 알림을 누르면 그 기록을 고치거나 지울 수 있어요." : need ? "아이폰은 Safari의 공유 → '홈 화면에 추가'로 만든 MONEY에서만 알림을 받을 수 있어요." : "결제가 적히면 '스타벅스 −5,500원'처럼 바로 알려줘요."}</p>
+    <div class="row">${on ? `<button class="btn" data-act="pushTest">시험 알림</button><button class="btn danger" data-act="pushOff">끄기</button>` : `<button class="btn primary" data-act="pushOn" ${need ? "disabled" : ""}>알림 켜기</button>`}</div></section>`;
+}
 // ---------- 티머니 잔액 ----------
 const TR_HOW = { real:"알림에 적힌 잔액", calc:"요금을 빼서 계산한 잔액", manual:"직접 넣은 잔액" };
 function transitCard(home){
@@ -2012,11 +2066,11 @@ const PAY_TRIG = {
     "<b>메시지</b>를 고르고, <b>메시지 포함 내용</b>에 <b>승인</b>이라고 적어요.",
     "<b>즉시 실행</b>을 골라요. 그래야 매번 묻지 않아요."],
     tip:"체크카드 문자에 '승인'이 없고 '출금'만 있으면, 같은 자동화를 '출금'으로 하나 더 만들어요." },
-  wallet: { name:"Apple Pay", note:"매장에서 댄 결제만 돼요", steps:[
-    "아이폰 <b>단축어</b> 앱을 열고 <b>자동화</b>에서 <b>+</b>를 눌러요.",
-    "<b>지갑</b>(또는 <b>거래</b>)을 고르고, 쓰는 카드를 골라요.",
-    "<b>즉시 실행</b>을 골라요. 그래야 매번 묻지 않아요."],
-    tip:"카드 앱 알림도 같이 켜 두면 같은 결제가 두 번 올 수 있는데, 자동으로 한 번만 적어요." },
+  wallet: { name:"카드 댈 때", note:"티머니와 Apple Pay · 아이폰을 댈 때 바로 실행돼요", steps:[
+    "아이폰 <b>단축어</b> 앱에서 <b>+ → 편집 → 자동화</b>를 눌러요.",
+    "<b>지갑</b>(또는 <b>거래</b>)을 고르고, 카드에서 <b>티머니</b>와 쓰는 카드를 골라요. 카테고리에서 <b>교통</b>이 빠져 있으면 켜요.",
+    "'댈 때' 옆의 <b>›</b>를 눌러 <b>자동화</b>가 켜져 있는지 봐요."],
+    tip:"티머니 지갑 알림이 안 뜨는 폰은 이 방법을 써 보세요. 같은 결제가 두 번 와도 보통 한 번만 적어요." },
 };
 function viewPay(){
   const back = `<div class="top"><div><button class="back" data-nav="settings">‹ 설정</button><h1>결제 자동 기록</h1><div class="note">카드로 결제하면 가계부에 저절로 적혀요</div></div></div>`;
@@ -2025,7 +2079,7 @@ function viewPay(){
   const when = v => new Date(v).toLocaleString("ko-KR", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" });
   const f = (k, v) => `<tr><td><code>${k}</code></td><td>${v}</td></tr>`;
   const fields = PAY.tab === "wallet"
-    ? f("key", "복사한 키") + f("amount", "단축어 입력 → 한 번 더 눌러 <b>금액</b>") + f("merchant", "단축어 입력 → 한 번 더 눌러 <b>판매자</b>") + f("card", "단축어 입력 → 한 번 더 눌러 <b>카드</b>")
+    ? f("key", "복사한 키") + f("amount", "단축어 입력 → 한 번 더 눌러 유형을 <b>거래</b>로 → <b>금액</b>") + f("merchant", "단축어 입력 → 한 번 더 눌러 유형을 <b>거래</b>로 → <b>판매자</b>") + f("card", "단축어 입력 → 한 번 더 눌러 유형을 <b>거래</b>로 → <b>카드 또는 패스</b>")
     : PAY.tab === "note" ? f("key", "복사한 키") + f("title", "단축어 입력 → 한 번 더 눌러 유형을 <b>알림</b>으로 → <b>제목</b>") + f("subtitle", "단축어 입력 → 한 번 더 눌러 유형을 <b>알림</b>으로 → <b>부제목</b>") + f("body", "단축어 입력 → 한 번 더 눌러 유형을 <b>알림</b>으로 → <b>본문</b>")
     : f("key", "복사한 키") + f("text", "<b>단축어 입력</b> (그대로)");
   const r = PAY.res;
@@ -2048,11 +2102,11 @@ function viewPay(){
         <li>그 동작을 펼쳐서 메소드는 <b>POST</b>, 본문 요청은 <b>JSON</b>으로 바꿔요.</li>
         <li><b>새로운 필드 추가 → 텍스트</b>로 아래 칸을 넣어요. 왼쪽 이름은 영어 소문자 그대로 적어요.
           <table class="payfields"><thead><tr><th>키 이름</th><th>넣을 것</th></tr></thead><tbody>${fields}</tbody></table></li>
-        <li>적혔는지 바로 알고 싶으면 <b>알림 보기</b> 동작을 더하고, 내용에 <b>URL 콘텐츠</b>를 넣어요.</li>
-        <li><b>▶</b>를 한 번 눌러 연결을 허용해요. 아래에 '연결 시험 성공'이 뜨면 끝이에요.</li>
+        <li><b>▶</b>를 한 번 눌러 연결을 허용해요. 아래에 '연결 성공'이 뜨면 끝이에요.</li>
       </ol>
       <p class="note" style="margin:0">${T.tip}</p>
     </section>
+    ${pushPanel()}
     ${transitPanel()}
     <section class="sheet grid"><h2>최근 받은 결제 <small><button class="btn sm" data-act="payReload">새로고침</button></small></h2>
       ${PAY.rows.length ? `<div class="payrows">${PAY.rows.map(x => { const [l, c] = PAY_ST[x.status] || [x.status, "mut"]; const can = ["check", "ignored"].includes(x.status) && !/^\(인증번호/.test(x.raw);

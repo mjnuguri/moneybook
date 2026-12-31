@@ -5,6 +5,7 @@
 /// <reference path="./types.d.ts" />
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { isTransitCard, isTransitCharge, matchCard, normalize, parsePay, parseTransit, parseWallet, parseWalletNote, sameShop } from "./parse.js";
+import { push } from "./push.ts";
 import "./importer.js";   // 앱의 importer.js 복사본 (가맹점 → 카테고리 규칙). 앱 쪽을 고치면 같이 복사해요
 
 // deno-lint-ignore no-explicit-any
@@ -68,13 +69,42 @@ async function receive(user: string, b: Any): Promise<string> {
   const otp = p.kind === "ignore" && p.why === "otp";
   const row: Any = must(await admin.from("pay_inbox").insert({ user_id: user, source, raw: otp ? "(인증번호 글이라 저장하지 않았어요)" : raw, amt: p.amt || 0, merchant: p.merchant || "", d: p.d, hm: p.hm, method, transit, balance: p.balance ?? null }).select().single());
   const done = async (status: string, why: string, tx_id: string | null = null) => { must(await admin.from("pay_inbox").update({ status, why, tx_id }).eq("id", row.id).select("id")); };
-  try { return await (transit ? settleTransit : settle)(user, { source, raw, p, cardText, settings, cats, method, otp, row, done }); }
+  try {
+    const text = await (transit ? settleTransit : settle)(user, { source, raw, p, cardText, settings, cats, method, otp, row, done });
+    EdgeRuntime.waitUntil(tell(user, row.id, settings).catch((e) => console.error("tell", String(e).slice(0, 200))));
+    return text;
+  }
   catch (e) { await done("check", "기록하다가 오류가 났어요. 직접 확인해 주세요").catch(() => {}); throw e; }
+}
+
+// 기록한 결과를 폰 알림으로: 무엇을 얼마 적었는지와 남은 예산
+async function tell(user: string, id: number, settings: Any) {
+  const { count } = await admin.from("pay_push_subs").select("id", { count: "exact", head: true }).eq("user_id", user);
+  if (!count) return;
+  const x: Any = must(await admin.from("pay_inbox").select("*").eq("id", id).maybeSingle());
+  if (!x || !["saved", "charged", "cancelled", "check"].includes(x.status)) return;
+  const name = x.merchant || "결제", bal = async () => { const t: Any = must(await admin.from("pay_transit").select("balance,low").eq("user_id", user).maybeSingle()); return t?.balance == null ? "" : `티머니 잔액 ${won(Number(t.balance))}${Number(t.balance) < Number(t.low) ? " · 충전 필요" : ""}`; };
+  const url = x.tx_id && x.status === "saved" ? `./?tx=${x.tx_id}` : "./?v=pay", tag = `pay-${x.id}`;
+  if (x.status === "check") return void await push(admin, user, { title: `${name} 확인이 필요해요`, body: x.why, url, tag });
+  if (x.status === "charged") return void await push(admin, user, { title: `티머니 ${won(Number(x.amt))} 충전`, body: await bal() || "충전은 지출로 넣지 않았어요", url, tag });
+  if (x.status === "cancelled") return void await push(admin, user, { title: `${name} ${won(Number(x.amt))} 취소`, body: "가계부에서 지웠어요", url, tag });
+  const cats: Any[] = settings.cats || [], month = String(x.d).slice(0, 7);
+  const list: Any[] = must(await admin.from("transactions").select("id,cat,amt,method").eq("user_id", user).eq("deleted", false).eq("type", "out").gte("d", month + "-01").lte("d", new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).toISOString().slice(0, 10))) || [];
+  const group = (c: string) => cats.find((k) => k.id === c)?.group || "living";
+  const me = list.find((t) => t.id === x.tx_id), cat = cats.find((c) => c.id === me?.cat), living = cats.filter((c) => c.group === "living");
+  const total = living.reduce((a, c) => a + (c.budget || 0), 0), spent = list.filter((t) => group(t.cat) === "living" && t.method !== "모아둔 돈").reduce((a, t) => a + Number(t.amt), 0);
+  const left = (label: string, v: number) => v >= 0 ? `${label} ${won(v)} 남음` : `${label} ${won(-v)} 초과`;
+  const parts = [x.transit ? await bal() : cat && cat.id !== "etc" ? cat.name : ""];
+  if (cat?.group === "living" && total) {
+    if (cat.budget && cat.id !== "etc") parts.push(left("예산", cat.budget - list.filter((t) => t.cat === cat.id).reduce((a, t) => a + Number(t.amt), 0)));
+    parts.push(left("이번 달 생활비", total - spent));
+  }
+  await push(admin, user, { title: `${name} −${won(Number(x.amt))}`, body: parts.filter(Boolean).join(" · ") || "가계부에 적었어요", url, tag });
 }
 
 async function settle(user: string, { source, raw, p, settings, cats, method, otp, row, done }: Any): Promise<string> {
   sweep(user);
-  if (!raw) { await done("ignored", "연결 시험 성공 · ▶로 눌러서 빈 글이 왔어요"); return "연결됐어요! 이제 결제하면 기록돼요"; }
+  if (!raw) { await done("ignored", "내용 없이 왔어요 · ▶로 눌렀다면 연결 성공이에요"); return "연결됐어요! 이제 결제하면 기록돼요"; }
 
   if (["ignore", "in", "out"].includes(p.kind)) { await done("ignored", otp ? "인증번호예요" : p.why); return `기록 안 함: ${otp ? "인증번호예요" : p.why}`; }
   if (p.kind === "foreign" || p.kind === "unknown") { await done("check", p.why); return `확인 필요: ${p.why}`; }
@@ -221,6 +251,7 @@ Deno.serve(async (req) => {
       return json({ key });
     }
     if (b.op === "key_del") { must(await admin.from("pay_keys").delete().eq("user_id", user.id).select("user_id")); return json({ ok: true }); }
+    if (b.op === "push_test") return json({ sent: await push(admin, user.id, { title: "스타벅스 −5,500원", body: "시험 알림이에요 · 결제하면 이렇게 와요", url: "./?v=pay", tag: "pay-test" }) });
     if (b.op === "test") {   // 읽어 보기만 하고 저장하지 않아요
       const { p, raw, transit } = read({ text: String(b.text || "") });
       if (transit) return json({ ...p, kind: p.kind === "none" ? "ignore" : p.kind, method: "티머니", cat: p.kind === "ride" ? "trans" : null });

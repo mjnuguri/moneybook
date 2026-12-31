@@ -60,3 +60,19 @@ drop policy if exists "own transit" on public.pay_transit;
 create policy "own transit" on public.pay_transit for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
 revoke all on public.pay_transit from anon, authenticated;
 grant select, insert, update, delete on public.pay_transit to authenticated, service_role;
+
+-- 기록 알림(웹 푸시)을 받을 기기
+create table if not exists public.pay_push_subs (
+  id         bigint generated always as identity primary key,
+  user_id    uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  endpoint   text not null unique,
+  p256dh     text not null,
+  auth       text not null,
+  created_at timestamptz not null default now(),
+  last_ok    timestamptz
+);
+alter table public.pay_push_subs enable row level security;
+drop policy if exists "own pay push" on public.pay_push_subs;
+create policy "own pay push" on public.pay_push_subs for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+revoke all on public.pay_push_subs from anon, authenticated;
+grant select, insert, update, delete on public.pay_push_subs to authenticated, service_role;
