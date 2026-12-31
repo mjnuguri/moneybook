@@ -85,9 +85,15 @@ const W = [
   [{ title: "현대카드", subtitle: "티머니", body: "₩10,000" }, "pay", 10000, "티머니"],
   [{ title: "현대카드", subtitle: "GS25 환불", body: "₩12,000" }, "cancel", 12000, "GS25"],
   [{ title: "현대카드", subtitle: "APPLE", body: "US$12.99" }, "foreign", 0, "APPLE"],
+  [{ title: "토스뱅크", subtitle: "지에스25 역삼점, 경기도 수원시", body: "₩3,300" }, "pay", 3300, "GS25 역삼점"],
+  [{ title: "토스뱅크", subtitle: "", body: "씨유 역삼점, 서울특별시 강남구\n₩3,300" }, "pay", 3300, "CU 역삼점"],
+  [{ title: "현대카드", subtitle: "김밥, 경기 떡볶이", body: "₩7,000" }, "pay", 7000, "김밥, 경기 떡볶이"],
   [{ title: "현대카드", subtitle: "", body: "카드를 사용할 준비가 되었습니다" }, "ignore", 0, ""],
 ];
 for (const [x, kind, amt, shop] of W) { const r = parseWalletNote(x, now), nm = "지갑 알림 " + JSON.stringify(x); eq(nm + " 종류", r.kind, kind); eq(nm + " 금액", r.amt, amt); eq(nm + " 가맹점", r.merchant, shop); }
+{ const r = parsePay("토스뱅크\n지에스25 역삼점, 경기도 수원시\n₩3,300", now); eq("한 덩어리 지갑 알림", [r.kind, r.amt, r.merchant, r.issuer].join("|"), "pay|3300|GS25 역삼점|토스뱅크"); }
+eq("광고는 그대로 무시", parsePay("토스뱅크\n지금 확인하면\n₩3,300 드려요", now).kind, "ignore");
+eq("같은 가게", sameShop("지에스25 역삼점, 경기도 수원시", "GS25 역삼점"), true);
 eq("티머니 카드", isTransitCard("티머니"), true); eq("현대카드는 아님", isTransitCard("현대카드 티머니"), false); eq("티머니GO는 아님", isTransitCard("티머니GO"), false);
 eq("충전", isTransitCharge("티머니 충전"), true); eq("모바일티머니", isTransitCharge("모바일 티머니"), true); eq("택시는 지출", isTransitCharge("티머니택시"), false); eq("GO는 지출", isTransitCharge("티머니GO"), false);
-console.log(bad ? `${bad}개 틀림` : `모두 통과 (글 ${T.length}개 + 티머니 ${R.length}개 + 지갑 ${W.length}개 + 기타 16개)`); process.exit(bad ? 1 : 0);
+console.log(bad ? `${bad}개 틀림` : `모두 통과 (글 ${T.length}개 + 티머니 ${R.length}개 + 지갑 ${W.length}개 + 기타 19개)`); process.exit(bad ? 1 : 0);

@@ -106,6 +106,11 @@ export function merchantOf(t, amt) {
 }
 const clean = s => String(s).replace(/[\u0001-\u0003]/g, "").replace(/\((?:주|유|일시불)\)|㈜|주식회사/g, "").replace(/^[\s\-–·:,.()/~*]+|[\s\-–·:,.(/~*]+$/g, "").replace(/\s+/g, " ").trim().slice(0, 40);
 
+// 지갑이 가게 이름 뒤에 붙이는 주소("…점, 경기도 수원시")를 떼고, 한글로 적힌 편의점 이름을 흔한 이름으로
+const REGION = "서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충청|충북|충남|전라|전북|전남|경상|경북|경남|제주";
+const alias = s => s.replace(/^지에스\s?25/, "GS25").replace(/^씨유(?=\s|$)/, "CU");
+export const shopName = s => alias(clean(String(s || "").replace(new RegExp(`,\\s*(?:대한민국\\s*)?(?:${REGION})[가-힣]*(?:[\\s,]+[가-힣]+(?:시|군|구|읍|면|동))*\\s*$`), "")));
+
 export function parsePay(raw, now) {
   const t = normalize(raw), base = { amt: 0, merchant: "", ...dateOf(t, now), issuer: issuerOf(t) };
   const ig = why => ({ ...base, kind: "ignore", why });
@@ -128,12 +133,15 @@ export function parsePay(raw, now) {
   if (pay) return { ...r, kind: "pay" };
   if (/입금|받았|들어왔/.test(t)) return { ...r, kind: "in", why: "입금은 자동으로 넣지 않아요" };
   if (/출금|이체|송금|보냈/.test(t)) return { ...r, kind: "out", why: "이체·출금은 자동으로 넣지 않아요" };
+  // 지갑 알림이 한 덩어리로 온 경우: "토스뱅크 / 지에스25 역삼점, 경기도 수원시 / ₩3,300"
+  const L = t.split("\n");
+  if (L.length === 3 && /^₩\s?\d[\d,]*$/.test(L[2]) && issuerOf(L[0]) && L[0].length <= 24) return parseWalletNote({ title: L[0], subtitle: L[1], body: L[2] }, now);
   return { ...r, kind: "ignore", why: "결제 글이 아니에요" };
 }
 
 // Apple Pay(지갑 거래)는 금액·가맹점·카드가 따로 와요. "₩5,500", "KRW 5,500", "5500", "US$12.99"
 export function parseWallet({ amount, merchant, card }, now) {
-  const s = String(amount ?? "").trim(), base = { ...dateOf("", now), merchant: clean(merchant || ""), issuer: issuerOf(String(card || "")), amt: 0 };
+  const s = String(amount ?? "").trim(), base = { ...dateOf("", now), merchant: shopName(merchant), issuer: issuerOf(String(card || "")), amt: 0 };
   if (!s) return { ...base, kind: "unknown", why: "금액이 비어 있어요" };
   if (/^-/.test(s)) return { ...base, kind: "unknown", why: "환불로 보여요. 직접 확인해 주세요" };
   if (/(USD|JPY|EUR|CNY|GBP|HKD|TWD|THB|VND|\$|€|£|¥)/i.test(s) || /\d\.\d{1,2}$/.test(s) && !/\.0+$/.test(s)) return { ...base, kind: "foreign", why: `해외 결제 ${s.slice(0, 20)} · 원화 금액을 넣어 주세요` };
@@ -141,7 +149,7 @@ export function parseWallet({ amount, merchant, card }, now) {
   return v > 0 && v < 1e9 ? { ...base, kind: "pay", amt: v } : { ...base, kind: "unknown", why: "금액을 찾지 못했어요" };
 }
 
-const mk = s => String(s || "").toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
+const mk = s => shopName(s).toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
 export function sameShop(a, b) { const x = mk(a), y = mk(b); return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 2 && (x.includes(y) || y.includes(x)))); }
 
 // ---------- 티머니(교통카드) ----------

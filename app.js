@@ -1921,7 +1921,7 @@ function boot(){
 }
 // ---------- 결제 자동 기록 (아이폰 단축어 → supabase/functions/pay) ----------
 const PAY_URL = (CFG.supabaseUrl || "") + "/functions/v1/pay";
-const PAY = { tab:"push", st:null, rows:[], busy:false, err:"", text:"", res:null, transit:null, pushOn:false };
+const PAY = { tab:"wallet", st:null, rows:[], busy:false, err:"", text:"", res:null, transit:null, pushOn:false };
 const PAY_ST = { saved:["기록했어요","ok"], cancelled:["취소 반영","ok"], charged:["충전","ok"], dup:["중복","mut"], check:["확인 필요","near"], ignored:["기록 안 함","mut"], new:["처리 중","mut"] };
 const payCheckN = () => PAY.rows.filter(x => x.status === "check").length;
 async function payCall(body){
@@ -2066,11 +2066,11 @@ const PAY_TRIG = {
     "<b>메시지</b>를 고르고, <b>메시지 포함 내용</b>에 <b>승인</b>이라고 적어요.",
     "<b>즉시 실행</b>을 골라요. 그래야 매번 묻지 않아요."],
     tip:"체크카드 문자에 '승인'이 없고 '출금'만 있으면, 같은 자동화를 '출금'으로 하나 더 만들어요." },
-  wallet: { name:"카드 댈 때", note:"티머니와 Apple Pay · 아이폰을 댈 때 바로 실행돼요", steps:[
+  wallet: { name:"카드 댈 때", note:"매장에서 쓰는 Apple Pay는 이 방법이 먼저예요 · 티머니도 함께 골라요", steps:[
     "아이폰 <b>단축어</b> 앱에서 <b>+ → 편집 → 자동화</b>를 눌러요.",
-    "<b>지갑</b>(또는 <b>거래</b>)을 고르고, 카드에서 <b>티머니</b>와 쓰는 카드를 골라요. 카테고리에서 <b>교통</b>이 빠져 있으면 켜요.",
+    "<b>지갑</b>(또는 <b>거래</b>)을 고르고, 카드에서 <b>Apple Pay로 쓰는 카드</b>와 <b>티머니</b>를 모두 골라요. 카테고리는 <b>교통</b>까지 전부 켜요.",
     "'댈 때' 옆의 <b>›</b>를 눌러 <b>자동화</b>가 켜져 있는지 봐요."],
-    tip:"티머니 지갑 알림이 안 뜨는 폰은 이 방법을 써 보세요. 같은 결제가 두 번 와도 보통 한 번만 적어요." },
+    tip:"지갑 알림은 떴는데 기록이 없으면 이 방법을 써 보세요. 그래도 안 되면 <b>설정 → 셀룰러</b>에서 <b>지갑</b>과 <b>단축어</b>가 켜져 있는지 봐요. 같은 결제가 두 번 와도 보통 한 번만 적어요." },
 };
 function viewPay(){
   const back = `<div class="top"><div><button class="back" data-nav="settings">‹ 설정</button><h1>결제 자동 기록</h1><div class="note">카드로 결제하면 가계부에 저절로 적혀요</div></div></div>`;
