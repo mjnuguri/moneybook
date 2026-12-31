@@ -123,10 +123,12 @@ async function settle(user: string, { source, raw, p, settings, cats, method, ot
 
   // 같은 결제가 알림·문자·Apple Pay로 두 번 온 경우: 먼저 온 것(번호가 작은 것)만 남겨요
   const isCancel = p.kind === "cancel";
-  const near: Any[] = must(await admin.from("pay_inbox").select("*").eq("user_id", user).eq("amt", p.amt).lt("id", row.id).gte("at", new Date(Date.now() - 10 * 6e4).toISOString()).in("status", isCancel ? ["new", "cancelled"] : ["new", "saved"]).order("id", { ascending: false })) || [];
+  const near: Any[] = must(await admin.from("pay_inbox").select("*").eq("user_id", user).eq("amt", p.amt).lt("id", row.id).gte("at", new Date(Date.now() - 10 * 6e4).toISOString()).in("status", ["new", "saved", "cancelled"]).order("id", { ascending: false })) || [];
+  const cancelRow = (x: Any) => x.status === "cancelled" || (x.status === "new" && /취소|환불|refund/i.test(x.raw)), shopLike = (x: Any) => sameShop(x.merchant, p.merchant) || !x.merchant || !p.merchant;
+  // 결제 → 환불 → 다시 결제: 그사이에 반대 기록이 있으면 새 결제(또는 새 환불)예요
+  const turned = Math.max(0, ...near.filter((x: Any) => !x.transit && cancelRow(x) !== isCancel && shopLike(x)).map((x: Any) => Number(x.id)));
   const same = near.find((x: Any) => {
-    if (x.transit) return false;
-    const xCancel = /취소|환불/.test(x.raw); if (xCancel !== isCancel) return false;
+    if (x.transit || cancelRow(x) !== isCancel || Number(x.id) < turned) return false;
     const age = Date.now() - Date.parse(x.at);
     if (x.hm && p.hm && x.source === source) { if (x.hm !== p.hm) return false; return x.raw === raw || sameShop(x.merchant, p.merchant) || !x.merchant || !p.merchant; }
     if (x.raw === raw) return age < 2 * 6e4;
