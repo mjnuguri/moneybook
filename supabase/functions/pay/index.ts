@@ -77,6 +77,18 @@ async function receive(user: string, b: Any): Promise<string> {
   catch (e) { await done("check", "기록하다가 오류가 났어요. 직접 확인해 주세요").catch(() => {}); throw e; }
 }
 
+const left = (label: string, v: number) => v >= 0 ? `${label} ${won(v)} 남음` : `${label} ${won(-v)} 초과`;
+// 이번 달 생활비를 배터리처럼: "🔋 이번 달 생활비 104,500원 남음 52%" + 막대
+async function budget(user: string, settings: Any, month: string): Promise<{ list: Any[]; battery: string }> {
+  const cats: Any[] = settings.cats || [], group = (c: string) => cats.find((k) => k.id === c)?.group || "living";
+  const list: Any[] = must(await admin.from("transactions").select("id,cat,amt,method").eq("user_id", user).eq("deleted", false).eq("type", "out").gte("d", month + "-01").lte("d", new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).toISOString().slice(0, 10))) || [];
+  const total = cats.filter((c) => c.group === "living").reduce((a, c) => a + (c.budget || 0), 0);
+  if (!total) return { list, battery: "" };
+  const rest = total - list.filter((t) => group(t.cat) === "living" && t.method !== "모아둔 돈").reduce((a, t) => a + Number(t.amt), 0);
+  const pct = Math.max(0, Math.min(100, Math.floor(rest / total * 100))), n = rest > 0 ? Math.max(1, Math.round(pct / 10)) : 0;
+  return { list, battery: `${pct > 20 ? "🔋" : "🪫"} ${left("이번 달 생활비", rest)}${rest >= 0 ? ` ${pct}%` : ""}\n${"▰".repeat(n)}${"▱".repeat(10 - n)}` };
+}
+
 // 기록한 결과를 폰 알림으로: 무엇을 얼마 적었는지와 남은 예산
 async function tell(user: string, id: number, settings: Any) {
   const { count } = await admin.from("pay_push_subs").select("id", { count: "exact", head: true }).eq("user_id", user);
@@ -88,18 +100,12 @@ async function tell(user: string, id: number, settings: Any) {
   if (x.status === "check") return void await push(admin, user, { title: `${name} 확인이 필요해요`, body: x.why, url, tag });
   if (x.status === "charged") return void await push(admin, user, { title: `티머니 ${won(Number(x.amt))} 충전`, body: await bal() || "충전은 지출로 넣지 않았어요", url, tag });
   if (x.status === "cancelled") return void await push(admin, user, { title: `${name} ${won(Number(x.amt))} 취소`, body: "가계부에서 지웠어요", url, tag });
-  const cats: Any[] = settings.cats || [], month = String(x.d).slice(0, 7);
-  const list: Any[] = must(await admin.from("transactions").select("id,cat,amt,method").eq("user_id", user).eq("deleted", false).eq("type", "out").gte("d", month + "-01").lte("d", new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).toISOString().slice(0, 10))) || [];
-  const group = (c: string) => cats.find((k) => k.id === c)?.group || "living";
-  const me = list.find((t) => t.id === x.tx_id), cat = cats.find((c) => c.id === me?.cat), living = cats.filter((c) => c.group === "living");
-  const total = living.reduce((a, c) => a + (c.budget || 0), 0), spent = list.filter((t) => group(t.cat) === "living" && t.method !== "모아둔 돈").reduce((a, t) => a + Number(t.amt), 0);
-  const left = (label: string, v: number) => v >= 0 ? `${label} ${won(v)} 남음` : `${label} ${won(-v)} 초과`;
-  const parts = [x.transit ? await bal() : cat && cat.id !== "etc" ? cat.name : ""];
-  if (cat?.group === "living" && total) {
-    if (cat.budget && cat.id !== "etc") parts.push(left("예산", cat.budget - list.filter((t) => t.cat === cat.id).reduce((a, t) => a + Number(t.amt), 0)));
-    parts.push(left("이번 달 생활비", total - spent));
-  }
-  await push(admin, user, { title: `${name} −${won(Number(x.amt))}`, body: parts.filter(Boolean).join(" · ") || "가계부에 적었어요", url, tag });
+  const { list, battery } = await budget(user, settings, String(x.d).slice(0, 7));
+  const cats: Any[] = settings.cats || [], me = list.find((t) => t.id === x.tx_id), cat = cats.find((c) => c.id === me?.cat), living = cat?.group === "living";
+  const info = [cat && cat.id !== "etc" ? `✓ ${cat.name}` : "눌러서 카테고리를 고르면 다음부터 기억해요"];
+  if (x.transit) info.push(await bal());
+  else if (living && cat.budget && cat.id !== "etc") info.push(left("예산", cat.budget - list.filter((t) => t.cat === cat.id).reduce((a, t) => a + Number(t.amt), 0)));
+  await push(admin, user, { title: `${name} −${won(Number(x.amt))}`, body: [living ? battery : "", info.filter(Boolean).join(" · ")].filter(Boolean).join("\n"), url, tag });
 }
 
 async function settle(user: string, { source, raw, p, settings, cats, method, otp, row, done }: Any): Promise<string> {
@@ -251,7 +257,11 @@ Deno.serve(async (req) => {
       return json({ key });
     }
     if (b.op === "key_del") { must(await admin.from("pay_keys").delete().eq("user_id", user.id).select("user_id")); return json({ ok: true }); }
-    if (b.op === "push_test") return json({ sent: await push(admin, user.id, { title: "스타벅스 −5,500원", body: "시험 알림이에요 · 결제하면 이렇게 와요", url: "./?v=pay", tag: "pay-test" }) });
+    if (b.op === "push_test") {
+      const settings: Any = must(await admin.from("settings").select("data").eq("user_id", user.id).maybeSingle())?.data || {}, t = seoul();
+      const { battery } = await budget(user.id, settings, `${t.y}-${String(t.m).padStart(2, "0")}`);
+      return json({ sent: await push(admin, user.id, { title: "스타벅스 −5,500원", body: [battery, "✓ 시험 알림 · 결제하면 이렇게 와요"].filter(Boolean).join("\n"), url: "./?v=pay", tag: "pay-test" }) });
+    }
     if (b.op === "test") {   // 읽어 보기만 하고 저장하지 않아요
       const { p, raw, transit } = read({ text: String(b.text || "") });
       if (transit) return json({ ...p, kind: p.kind === "none" ? "ignore" : p.kind, method: "티머니", cat: p.kind === "ride" ? "trans" : null });
