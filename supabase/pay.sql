@@ -77,7 +77,7 @@ create policy "own pay push" on public.pay_push_subs for all to authenticated us
 revoke all on public.pay_push_subs from anon, authenticated;
 grant select, insert, update, delete on public.pay_push_subs to authenticated, service_role;
 
--- 배달·택시 앱을 연 기록 (이번 주 몇 번째인지 세는 용도, 60일 뒤 지움)
+-- 배달·택시 앱을 연 기록 (30초 안에 두 번 알리지 않는 용도, 하루 뒤 지움). 횟수는 transactions의 결제로 세요
 create table if not exists public.pay_opens (
   id      bigint generated always as identity primary key,
   user_id uuid not null references auth.users(id) on delete cascade,

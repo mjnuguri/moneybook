@@ -1,4 +1,4 @@
-import { appOf, spentOn, weekStart, openText } from "./opens.js";
+import { appOf, appPaid, orderText, paidOn, spentOn, weekDate, weekStart, openText } from "./opens.js";
 let bad = 0; const eq = (n, a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; console.log("✗", n, a, b); } };
 eq("배달의민족", appOf("배달의민족"), { name: "배민", kind: "배달" }); eq("카카오 T", appOf("카카오 T")?.name, "카카오T"); eq("카카오톡은 그대로", appOf("카카오톡"), { name: "카카오톡", kind: "" });
 eq("다른 앱", appOf("무신사")?.name, "무신사"); eq("빈 이름", appOf("  "), null);
@@ -7,7 +7,12 @@ eq("목요일 → 월요일", weekStart(Date.parse("2026-12-31T21:00:00+09:00"))
 eq("월요일 0시", weekStart(Date.parse("2026-12-28T00:00:00+09:00")).toISOString(), "2026-12-27T15:00:00.000Z");
 eq("일요일 밤", weekStart(Date.parse("2026-12-27T23:59:00+09:00")).toISOString(), "2026-12-20T15:00:00.000Z");
 const o = x => openText({ name: "배민", kind: "배달", count: 3, rest: 90000, days: 10, uses: 0, spent: 0, ...x });
-eq("문구", o({}), { title: "👀 이번 주 배민 3번째예요", body: "오늘 쓸 수 있는 돈 9,000원이에요" });
+eq("문구", o({}), { title: "👀 이번 주 배민 3번 시켰어요", body: "오늘 쓸 수 있는 돈 9,000원이에요" });
 eq("초과", o({ rest: -5000, uses: 2, spent: 41000 }).body, "이번 달 생활비를 벌써 5,000원 넘겼어요\n이번 달 배달 2번 · 41,000원 썼어요");
+eq("주문 없음", o({ count: 0 }).title, "👀 이번 주 배민 주문은 아직 없어요");
+eq("택시", [o({ kind: "택시", name: "카카오T", count: 2 }).title, o({ kind: "택시", name: "카카오T", count: 0 }).title], ["👀 이번 주 택시 2번 탔어요", "👀 이번 주 택시는 아직 안 탔어요"]);
+eq("앱별 결제", [paidOn(appOf("배민"), "(주)우아한형제들"), paidOn(appOf("배민"), "쿠팡이츠"), paidOn(appOf("쿠팡이츠"), "쿠팡"), paidOn(appOf("카카오T"), "택시"), paidOn(appOf("무신사"), "무신사 스토어")], [true, false, false, true, true]);
+eq("결제 알림", [orderText(appPaid("배달의민족"), 3), orderText(appPaid("카카오모빌리티"), 1), appPaid("GS25")], ["이번 주 배민 3번째 주문이에요", "이번 주 택시 1번째예요", null]);
+eq("주 시작 날짜", weekDate(Date.parse("2027-01-01T09:00:00+09:00")), "2026-12-28");
 eq("예산 없음", o({ rest: null }).body, "꼭 필요한지 한 번만 더 생각해 봐요");
 console.log(bad ? `${bad}개 틀림` : "모두 통과 (앱 열기)"); process.exit(bad ? 1 : 0);

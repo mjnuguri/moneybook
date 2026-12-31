@@ -5,7 +5,7 @@
 /// <reference path="./types.d.ts" />
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { isTransitCard, isTransitCharge, matchCard, normalize, parsePay, parseTransit, parseWallet, parseWalletNote, sameShop } from "./parse.js";
-import { appOf, openText, spentOn, weekStart } from "./opens.js";
+import { appOf, appPaid, openText, orderText, paidOn, spentOn, weekDate } from "./opens.js";
 import { push } from "./push.ts";
 import "./importer.js";   // 앱의 importer.js 복사본 (가맹점 → 카테고리 규칙). 앱 쪽을 고치면 같이 복사해요
 
@@ -95,22 +95,25 @@ async function budget(user: string, settings: Any, month: string): Promise<{ lis
   return { list, rest, battery: `${pct > 20 ? "🔋" : "🪫"} ${left("이번 달 생활비", rest)}${rest >= 0 ? ` ${pct}%` : ""}\n${"▰".repeat(n)}${"▱".repeat(10 - n)}` };
 }
 
-// 배달·택시 앱을 열었을 때: 이번 주 몇 번째인지와 오늘 쓸 수 있는 돈을 알려요 (가계부에는 아무것도 적지 않아요)
+// 배달·택시 앱을 열었을 때: 이번 주에 몇 번 결제했는지와 오늘 쓸 수 있는 돈을 알려요 (여는 것만으로는 횟수가 늘지 않아요)
 const OPEN_GAP = 3e4;
+async function weekPaid(user: string, app: { name: string; kind: string }): Promise<number> {
+  const rows: Any[] = must(await admin.from("transactions").select("memo").eq("user_id", user).eq("deleted", false).eq("type", "out").gte("d", weekDate())) || [];
+  return rows.filter((x) => paidOn(app, x.memo)).length;
+}
 async function opened(user: string, raw: Any): Promise<string> {
   const app = appOf(raw); if (!app) return "앱 이름이 비어 있어요. app 칸에 배민처럼 적어 주세요";
   const last: Any = must(await admin.from("pay_opens").select("at").eq("user_id", user).eq("app", app.name).order("id", { ascending: false }).limit(1).maybeSingle());
   if (last && Date.now() - Date.parse(last.at) < OPEN_GAP) return "방금 알려줬어요";   // 결제하러 다른 앱에 다녀온 경우
   must(await admin.from("pay_opens").insert({ user_id: user, app: app.name }).select("id"));
-  EdgeRuntime.waitUntil(Promise.resolve(admin.from("pay_opens").delete().eq("user_id", user).lt("at", new Date(Date.now() - 60 * 864e5).toISOString())).then(() => {}));
+  EdgeRuntime.waitUntil(Promise.resolve(admin.from("pay_opens").delete().eq("user_id", user).lt("at", new Date(Date.now() - 864e5).toISOString())).then(() => {}));
   const t = seoul(), month = `${t.y}-${String(t.m).padStart(2, "0")}`;
-  const [week, set] = await Promise.all([
-    admin.from("pay_opens").select("id", { count: "exact", head: true }).eq("user_id", user).eq("app", app.name).gte("at", weekStart().toISOString()),
+  const [count, set] = await Promise.all([
+    weekPaid(user, app),
     admin.from("settings").select("data").eq("user_id", user).maybeSingle(),
   ]);
-  if (week.error) throw new Error(week.error.message);
   const { list, rest } = await budget(user, (must(set) as Any)?.data || {}, month), used = list.filter((x) => spentOn(app.kind, x.memo));
-  const msg = openText({ name: app.name, kind: app.kind, count: week.count || 1, rest, days: new Date(Date.UTC(t.y, t.m, 0)).getUTCDate() - t.d + 1, uses: used.length, spent: used.reduce((a, x) => a + Number(x.amt), 0) });
+  const msg = openText({ name: app.name, kind: app.kind, count, rest, days: new Date(Date.UTC(t.y, t.m, 0)).getUTCDate() - t.d + 1, uses: used.length, spent: used.reduce((a, x) => a + Number(x.amt), 0) });
   const sent = await push(admin, user, { ...msg, url: "./", tag: "app-open" });
   return sent ? msg.title : "알림을 받을 기기가 없어요. MONEY에서 기록 알림을 켜 주세요";
 }
@@ -131,6 +134,8 @@ async function tell(user: string, id: number, settings: Any, byAI = false) {
   const info = [cat && cat.id !== "etc" ? `✓ ${cat.name}` : "눌러서 카테고리를 고르면 다음부터 기억해요"];
   if (x.transit) info.push(await bal());
   else if (living && cat.budget && cat.id !== "etc") info.push(left("예산", cat.budget - list.filter((t) => t.cat === cat.id).reduce((a, t) => a + Number(t.amt), 0)));
+  const app = x.transit ? null : appPaid(me?.memo ?? x.merchant);
+  if (app) info.unshift(orderText(app, Math.max(1, await weekPaid(user, app))));
   if (byAI && cat && cat.id !== "etc") info.push("다르면 눌러서 고치기");
   await push(admin, user, { title: `${name} −${won(Number(x.amt))}`, body: [living ? battery : "", info.filter(Boolean).join(" · ")].filter(Boolean).join("\n"), url, tag });
 }
