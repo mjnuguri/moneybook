@@ -93,7 +93,9 @@ const W = [
 for (const [x, kind, amt, shop] of W) { const r = parseWalletNote(x, now), nm = "지갑 알림 " + JSON.stringify(x); eq(nm + " 종류", r.kind, kind); eq(nm + " 금액", r.amt, amt); eq(nm + " 가맹점", r.merchant, shop); }
 { const r = parsePay("토스뱅크\n지에스25 역삼점, 경기도 수원시\n₩3,300", now); eq("한 덩어리 지갑 알림", [r.kind, r.amt, r.merchant, r.issuer].join("|"), "pay|3300|GS25 역삼점|토스뱅크"); }
 eq("광고는 그대로 무시", parsePay("토스뱅크\n지금 확인하면\n₩3,300 드려요", now).kind, "ignore");
+{ const r = parsePay("4원 캐시백\n1,500원 결제\n지에스25 역삼점 잔액 300,000원(토스뱅크 체크카드)", now); eq("토스 캐시백 결제", [r.kind, r.amt, r.merchant, r.issuer].join("|"), "pay|1500|GS25 역삼점|토스뱅크"); }
+{ const r = parsePay("3,300원 결제 취소\n토스뱅크 체크카드\n지에스25 역삼점 잔액 300,000원", now); eq("토스 결제 취소", [r.kind, r.amt, r.merchant].join("|"), "cancel|3300|GS25 역삼점"); }
 eq("같은 가게", sameShop("지에스25 역삼점, 경기도 수원시", "GS25 역삼점"), true);
 eq("티머니 카드", isTransitCard("티머니"), true); eq("현대카드는 아님", isTransitCard("현대카드 티머니"), false); eq("티머니GO는 아님", isTransitCard("티머니GO"), false);
 eq("충전", isTransitCharge("티머니 충전"), true); eq("모바일티머니", isTransitCharge("모바일 티머니"), true); eq("택시는 지출", isTransitCharge("티머니택시"), false); eq("GO는 지출", isTransitCharge("티머니GO"), false);
-console.log(bad ? `${bad}개 틀림` : `모두 통과 (글 ${T.length}개 + 티머니 ${R.length}개 + 지갑 ${W.length}개 + 기타 19개)`); process.exit(bad ? 1 : 0);
+console.log(bad ? `${bad}개 틀림` : `모두 통과 (글 ${T.length}개 + 티머니 ${R.length}개 + 지갑 ${W.length}개 + 기타 21개)`); process.exit(bad ? 1 : 0);

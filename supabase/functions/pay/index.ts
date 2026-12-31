@@ -70,8 +70,11 @@ async function receive(user: string, b: Any): Promise<string> {
   const row: Any = must(await admin.from("pay_inbox").insert({ user_id: user, source, raw: otp ? "(인증번호 글이라 저장하지 않았어요)" : raw, amt: p.amt || 0, merchant: p.merchant || "", d: p.d, hm: p.hm, method, transit, balance: p.balance ?? null }).select().single());
   const done = async (status: string, why: string, tx_id: string | null = null) => { must(await admin.from("pay_inbox").update({ status, why, tx_id }).eq("id", row.id).select("id")); };
   try {
-    const text = await (transit ? settleTransit : settle)(user, { source, raw, p, cardText, settings, cats, method, otp, row, done });
-    EdgeRuntime.waitUntil(tell(user, row.id, settings).catch((e) => console.error("tell", String(e).slice(0, 200))));
+    const later: { ai?: Promise<boolean> } = {};
+    const text = await (transit ? settleTransit : settle)(user, { source, raw, p, cardText, settings, cats, method, otp, row, done, later });
+    // AI가 카테고리를 고르는 중이면 잠깐(최대 8초) 기다렸다가 알려요
+    const ready = later.ai ? Promise.race([later.ai, new Promise<boolean>((r) => setTimeout(() => r(false), 8000))]) : Promise.resolve(false);
+    EdgeRuntime.waitUntil(ready.then((byAI) => tell(user, row.id, settings, byAI)).catch((e) => console.error("tell", String(e).slice(0, 200))));
     return text;
   }
   catch (e) { await done("check", "기록하다가 오류가 났어요. 직접 확인해 주세요").catch(() => {}); throw e; }
@@ -92,7 +95,7 @@ async function budget(user: string, settings: Any, month: string): Promise<{ lis
 }
 
 // 기록한 결과를 폰 알림으로: 무엇을 얼마 적었는지와 남은 예산
-async function tell(user: string, id: number, settings: Any) {
+async function tell(user: string, id: number, settings: Any, byAI = false) {
   const { count } = await admin.from("pay_push_subs").select("id", { count: "exact", head: true }).eq("user_id", user);
   if (!count) return;
   const x: Any = must(await admin.from("pay_inbox").select("*").eq("id", id).maybeSingle());
@@ -107,10 +110,11 @@ async function tell(user: string, id: number, settings: Any) {
   const info = [cat && cat.id !== "etc" ? `✓ ${cat.name}` : "눌러서 카테고리를 고르면 다음부터 기억해요"];
   if (x.transit) info.push(await bal());
   else if (living && cat.budget && cat.id !== "etc") info.push(left("예산", cat.budget - list.filter((t) => t.cat === cat.id).reduce((a, t) => a + Number(t.amt), 0)));
+  if (byAI && cat && cat.id !== "etc") info.push("다르면 눌러서 고치기");
   await push(admin, user, { title: `${name} −${won(Number(x.amt))}`, body: [living ? battery : "", info.filter(Boolean).join(" · ")].filter(Boolean).join("\n"), url, tag });
 }
 
-async function settle(user: string, { source, raw, p, settings, cats, method, otp, row, done }: Any): Promise<string> {
+async function settle(user: string, { source, raw, p, settings, cats, method, otp, row, done, later }: Any): Promise<string> {
   sweep(user);
   if (!raw) { await done("ignored", "내용 없이 왔어요 · ▶로 눌렀다면 연결 성공이에요"); return "연결됐어요! 이제 결제하면 기록돼요"; }
 
@@ -168,12 +172,13 @@ async function settle(user: string, { source, raw, p, settings, cats, method, ot
   const id = crypto.randomUUID(), needAI = !cat && !!p.merchant;
   must(await admin.from("transactions").insert({ id, user_id: user, d: p.d, type: "out", cat: cat || "etc", amt: p.amt, memo: p.merchant || "가맹점 확인 필요", method, fixed_id: fx?.id || null }).select("id"));
   await done("saved", p.merchant ? "" : "가맹점 이름을 못 읽었어요", id);
-  if (needAI) EdgeRuntime.waitUntil((async () => {
+  if (needAI) EdgeRuntime.waitUntil(later.ai = (async () => {
     try {
       const c = await aiCategory(p.merchant, cats);
       // 그사이 직접 고쳤으면 건드리지 않아요
       if (c && c !== "etc") await admin.from("transactions").update({ cat: c }).eq("id", id).eq("user_id", user).eq("cat", "etc").eq("memo", p.merchant).eq("deleted", false);
-    } catch (e) { console.error("ai", String(e).slice(0, 200)); }
+      return !!c && c !== "etc";
+    } catch (e) { console.error("ai", String(e).slice(0, 200)); return false; }
   })());
   return `기록했어요: ${p.merchant || "결제"} ${won(p.amt)}`;
 }

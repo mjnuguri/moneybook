@@ -128,7 +128,7 @@ export function parsePay(raw, now) {
     if (/이번\s?달|(\d{1,2}월|월)\s?(사용|이용)|누적\s?(사용|이용)/.test(t) && !/승인/.test(t)) return ig("사용 합계 안내예요");
     return { ...base, kind: pay || cancel ? "unknown" : "ignore", why: pay || cancel ? "금액을 찾지 못했어요" : "결제 글이 아니에요" };
   }
-  const merchant = merchantOf(t, a), r = { ...base, amt: a.v, merchant };
+  const merchant = shopName(merchantOf(t, a)), r = { ...base, amt: a.v, merchant };
   if (cancel) return { ...r, kind: "cancel", part: /부분\s?취소|일부\s?취소/.test(t) };
   if (pay) return { ...r, kind: "pay" };
   if (/입금|받았|들어왔/.test(t)) return { ...r, kind: "in", why: "입금은 자동으로 넣지 않아요" };
