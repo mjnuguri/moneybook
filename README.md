@@ -36,6 +36,15 @@
 
 Chrome을 쓴다면 주소창 오른쪽의 설치 아이콘을 눌러도 돼요.
 
+## 결제 자동 기록 (아이폰 단축어)
+
+카드 앱 알림(iOS 27 이상)·카드 문자·Apple Pay를 단축어 자동화가 `supabase/functions/pay`로 보내면 가계부에 적혀요. 연결 방법은 앱의 **설정 → 결제 자동 기록**에 있어요.
+
+- 표: `supabase/pay.sql` (`pay_keys`는 키의 해시만, `pay_inbox`는 최근 받은 글 30일)
+- 읽는 규칙: `parse.js`, 시험: `node supabase/functions/pay/parse.test.mjs` (못 읽는 카드 글이 있으면 여기에 한 줄 더하고 규칙을 고쳐요)
+- 가맹점 → 카테고리 규칙은 앱의 `importer.js`를 복사해서 써요. 고치면 `cp importer.js supabase/functions/pay/`
+- 배포: `npx supabase@2 functions deploy pay --project-ref <프로젝트> --use-api --no-verify-jwt`
+
 ## 로컬에서 실행
 
 ```bash
