@@ -82,7 +82,9 @@ const left = (label: string, v: number) => v >= 0 ? `${label} ${won(v)} 남음` 
 async function budget(user: string, settings: Any, month: string): Promise<{ list: Any[]; battery: string }> {
   const cats: Any[] = settings.cats || [], group = (c: string) => cats.find((k) => k.id === c)?.group || "living";
   const list: Any[] = must(await admin.from("transactions").select("id,cat,amt,method").eq("user_id", user).eq("deleted", false).eq("type", "out").gte("d", month + "-01").lte("d", new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).toISOString().slice(0, 10))) || [];
-  const total = cats.filter((c) => c.group === "living").reduce((a, c) => a + (c.budget || 0), 0);
+  // 앱 홈의 '남은 생활비'와 같은 기준: 카테고리 예산 합계, 없으면 월급 배분의 생활비
+  const wants = settings.preset === "custom" && settings.split ? settings.split.wants : settings.preset === "saver" ? 20 : 30;
+  const total = cats.filter((c) => c.group === "living").reduce((a, c) => a + (c.budget || 0), 0) || Math.round((settings.income || 0) * (wants || 0) / 100);
   if (!total) return { list, battery: "" };
   const rest = total - list.filter((t) => group(t.cat) === "living" && t.method !== "모아둔 돈").reduce((a, t) => a + Number(t.amt), 0);
   const pct = Math.max(0, Math.min(100, Math.floor(rest / total * 100))), n = rest > 0 ? Math.max(1, Math.round(pct / 10)) : 0;
