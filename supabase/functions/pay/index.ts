@@ -96,7 +96,7 @@ async function budget(user: string, settings: Any, month: string): Promise<{ lis
 }
 
 // 배달·택시 앱을 열었을 때: 이번 주 몇 번째인지와 오늘 쓸 수 있는 돈을 알려요 (가계부에는 아무것도 적지 않아요)
-const OPEN_GAP = 3 * 6e4;
+const OPEN_GAP = 3e4;
 async function opened(user: string, raw: Any): Promise<string> {
   const app = appOf(raw); if (!app) return "앱 이름이 비어 있어요. app 칸에 배민처럼 적어 주세요";
   const last: Any = must(await admin.from("pay_opens").select("at").eq("user_id", user).eq("app", app.name).order("id", { ascending: false }).limit(1).maybeSingle());
